@@ -6,6 +6,10 @@ This repository contains collection tools, schemas and selected datasets already
 
 The public snapshot contains the published housing registry and room quotes. Full research snapshots, including historical and current structured observations and native campus datasets, are distributed through releases in the private research warehouse.
 
+## Collection activity
+
+The [collection desk](docs/terminal-feed/README.md) shows a live terminal view of collector progress and the team's public updates. Run `scraper-feed` after installation, or `python3 scripts/scraper_feed.py --once` for a snapshot. It reads local status only and leaves the workers running independently.
+
 ## Campuses
 
 UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, UConn Storrs, UIUC and UCLA.
