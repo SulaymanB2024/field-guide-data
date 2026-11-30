@@ -1,0 +1,27 @@
+{
+  "schema": "fg-version/1",
+  "site": "storrs",
+  "lane": "claude-ux-1129",
+  "who": "claude-ux-1129",
+  "commit": "d1c88182c00b4f9a1a979549740b009d4a0c83fd",
+  "git": {
+    "site": {
+      "sha": "d1c88182c00b4f9a1a979549740b009d4a0c83fd",
+      "ref": "origin/release",
+      "repo": "SulaymanB2024/storrs-guide"
+    },
+    "engine": {
+      "sha": "de6fdbaeaa2c4197b983f2f6b21fe984ea35d2f0",
+      "ref": "origin/claude/overnight-release-20261120",
+      "repo": "SulaymanB2024/field-guide-engine"
+    }
+  },
+  "tools": {
+    "repo": "SulaymanB2024/guide-release-tools",
+    "sha": "2eb83ff00d92b1d8f12b5dc7f7eea60bc1957446"
+  },
+  "message": "UI sweep (Sulayman Nov 29): home housing entrance + quiet Back-to row, desktop list/map split with sticky map, three-question match retired, academics and section hubs redesigned with content fixes",
+  "base": "823e5967-4124-4d98-b5da-66e7db1b4109",
+  "built_at": "2026-11-30T01:12:29Z",
+  "shipped_at": "2026-11-30T01:12:36Z"
+}

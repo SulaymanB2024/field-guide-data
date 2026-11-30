@@ -1,0 +1,27 @@
+{
+  "schema": "fg-version/1",
+  "site": "westwood",
+  "lane": "claude-ux-1129",
+  "who": "claude-ux-1129",
+  "commit": "45dbc25c1bb08201fd30308aa4d81c4b89cf8a74",
+  "git": {
+    "site": {
+      "sha": "45dbc25c1bb08201fd30308aa4d81c4b89cf8a74",
+      "ref": "origin/release",
+      "repo": "SulaymanB2024/westwood-guide"
+    },
+    "engine": {
+      "sha": "d1421c9261b1df600fda250ddc1077175463ef3f",
+      "ref": "origin/claude/overnight-release-20261120",
+      "repo": "SulaymanB2024/field-guide-engine"
+    }
+  },
+  "tools": {
+    "repo": "SulaymanB2024/guide-release-tools",
+    "sha": "2eb83ff00d92b1d8f12b5dc7f7eea60bc1957446"
+  },
+  "message": "UI sweep (Sulayman Nov 29): home housing entrance + quiet Back-to row, desktop list/map split with sticky map, three-question match retired, academics and section hubs redesigned with content fixes",
+  "base": "ad780245-0899-435e-98e8-8d1d83d49816",
+  "built_at": "2026-11-30T02:32:55Z",
+  "shipped_at": "2026-11-30T02:33:02Z"
+}

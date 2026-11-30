@@ -1,0 +1,22 @@
+{
+  "name": "field-guide-raw-data",
+  "account_id": "07f3f4f04038ce2d02f4910d708ad1bd",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-29",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.05,
+    "logs": {"enabled": true, "head_sampling_rate": 0.05},
+    "traces": {"enabled": true, "head_sampling_rate": 0.01}
+  },
+  "triggers": {"crons": ["*/5 * * * *"]},
+  "d1_databases": [
+    {
+      "binding": "RAW",
+      "database_name": "field-guide-raw-data",
+      "database_id": "f28edc52-02cf-4210-b18a-ddc09240ef2d"
+    }
+  ]
+}

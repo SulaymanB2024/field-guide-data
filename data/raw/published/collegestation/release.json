@@ -1,0 +1,27 @@
+{
+  "schema": "fg-version/1",
+  "site": "collegestation",
+  "lane": "claude-ux-1129",
+  "who": "claude-ux-1129",
+  "commit": "93a3f208212125c09562754ba193dc872da298a3",
+  "git": {
+    "site": {
+      "sha": "93a3f208212125c09562754ba193dc872da298a3",
+      "ref": "origin/release",
+      "repo": "SulaymanB2024/collegestation-guide"
+    },
+    "engine": {
+      "sha": "69687d40b1edb2c3eed0d517672ec41ee9907d4f",
+      "ref": "origin/claude/engine-convert-main-1125",
+      "repo": "SulaymanB2024/field-guide-engine"
+    }
+  },
+  "tools": {
+    "repo": "SulaymanB2024/guide-release-tools",
+    "sha": "2eb83ff00d92b1d8f12b5dc7f7eea60bc1957446"
+  },
+  "message": "UI sweep (Sulayman Nov 29): home housing entrance + quiet Back-to row, desktop list/map split with sticky map, three-question match retired, academics and section hubs redesigned with content fixes",
+  "base": "ea30b4b6-0b97-4bd1-b32b-dacf84ba5a59",
+  "built_at": "2026-11-30T03:41:19Z",
+  "shipped_at": "2026-11-30T03:41:24Z"
+}

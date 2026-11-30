@@ -1,0 +1,73 @@
+{
+  "schema_version": "1.0",
+  "snapshot_at": "2026-11-30T04:43:57.471510+00:00",
+  "snapshot_status": "initial_published_data",
+  "counts": {
+    "places": 1622,
+    "finder_places": 1443,
+    "room_quotes": 3291,
+    "campuses": 10
+  },
+  "files": [
+    {
+      "dataset": "published_finder",
+      "campus": "collegestation",
+      "path": "data/raw/published/collegestation/finder.json.gz",
+      "row_count": 231
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "denton",
+      "path": "data/raw/published/denton/finder.json.gz",
+      "row_count": 95
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "lubbock",
+      "path": "data/raw/published/lubbock/finder.json.gz",
+      "row_count": 116
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "orlando",
+      "path": "data/raw/published/orlando/finder.json.gz",
+      "row_count": 146
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "sanmarcos",
+      "path": "data/raw/published/sanmarcos/finder.json.gz",
+      "row_count": 147
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "storrs",
+      "path": "data/raw/published/storrs/finder.json.gz",
+      "row_count": 77
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "urbanachampaign",
+      "path": "data/raw/published/urbanachampaign/finder.json.gz",
+      "row_count": 225
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "utaustin",
+      "path": "data/raw/published/utaustin/finder.json.gz",
+      "row_count": 196
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "westlafayette",
+      "path": "data/raw/published/westlafayette/finder.json.gz",
+      "row_count": 95
+    },
+    {
+      "dataset": "published_finder",
+      "campus": "westwood",
+      "path": "data/raw/published/westwood/finder.json.gz",
+      "row_count": 115
+    }
+  ]
+}

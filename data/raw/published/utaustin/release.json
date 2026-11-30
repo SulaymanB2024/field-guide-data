@@ -1,0 +1,27 @@
+{
+  "schema": "fg-version/1",
+  "site": "utaustin",
+  "lane": "claude-ux-1129",
+  "who": "claude-ux-1129",
+  "commit": "1abfb8f579860860953c17aa4dea11f311107d23",
+  "git": {
+    "site": {
+      "sha": "1abfb8f579860860953c17aa4dea11f311107d23",
+      "ref": "origin/release",
+      "repo": "SulaymanB2024/project-delta"
+    },
+    "engine": {
+      "sha": "d953e1678a13c8b5f73f82ddc08241b947da2af2",
+      "ref": "origin/claude/overnight-release-20261120",
+      "repo": "SulaymanB2024/field-guide-engine"
+    }
+  },
+  "tools": {
+    "repo": "SulaymanB2024/guide-release-tools",
+    "sha": "2eb83ff00d92b1d8f12b5dc7f7eea60bc1957446"
+  },
+  "message": "UI sweep (Sulayman Nov 29): home/map split, three-question match retired, academics and section hubs round 2",
+  "base": "a0ce9ff0-804a-4265-b0b8-bb8c489dbc86",
+  "built_at": "2026-11-30T01:49:04Z",
+  "shipped_at": "2026-11-30T02:00:52Z"
+}

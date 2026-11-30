@@ -1,0 +1,27 @@
+{
+  "schema": "fg-version/1",
+  "site": "sanmarcos",
+  "lane": "claude-ux-1129",
+  "who": "claude-ux-1129",
+  "commit": "c158eccd199e2146681f678325d02f4fd71ee39f",
+  "git": {
+    "site": {
+      "sha": "c158eccd199e2146681f678325d02f4fd71ee39f",
+      "ref": "origin/release",
+      "repo": "SulaymanB2024/sanmarcos-guide"
+    },
+    "engine": {
+      "sha": "d953e1678a13c8b5f73f82ddc08241b947da2af2",
+      "ref": "origin/claude/overnight-release-20261120",
+      "repo": "SulaymanB2024/field-guide-engine"
+    }
+  },
+  "tools": {
+    "repo": "SulaymanB2024/guide-release-tools",
+    "sha": "2eb83ff00d92b1d8f12b5dc7f7eea60bc1957446"
+  },
+  "message": "UI sweep (Sulayman Nov 29): home/map split, three-question match retired, academics and section hubs round 2 (3 unreferenced w136 photo variants dropped)",
+  "base": "44e70c65-37fb-4137-8c2f-5048bb60c9ed",
+  "built_at": "2026-11-30T02:01:39Z",
+  "shipped_at": "2026-11-30T02:04:26Z"
+}
