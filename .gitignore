@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .DS_Store
 
+# Large snapshot content ships as release assets.
+/data/raw/collected/
+/data/raw/acquisition/
+/data/tables/*.csv.gz
+!/data/tables/room_quotes.csv.gz

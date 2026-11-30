@@ -7,15 +7,14 @@ without requiring a price classification, complete lease, or resolved source con
 import argparse
 import csv
 import gzip
-import hashlib
 import io
 import json
 import re
 import shutil
 import sqlite3
-import time
-from datetime import datetime, timezone
 from pathlib import Path
+
+from public_payload import REVIEWED_FAMILIES, prepare as prepare_public_payload
 
 CAMPUS_HOSTS = {
     'utaustin': 'utaustin.guide', 'collegestation': 'collegestation.guide',
@@ -46,9 +45,14 @@ ROW_KEYS = ['records', 'properties', 'buildings', 'courses', 'sections',
             'results', 'programs', 'places', 'plans']
 INDEX_COLUMNS = ['dataset', 'campus', 'source_file', 'row_number', 'record_id',
                  'entity_id', 'observed_at', 'source_url', 'record_json']
-# Citywide permit bodies include every Austin permit, beyond the housing roster.
-# Preserve them in raw files/CSV without duplicating several GB in the portable DB.
-RAW_ONLY_FAMILIES = {'austin_permits'}
+STRUCTURED_SUFFIXES = ('.json', '.jsonl', '.jsonl.gz', '.json.gz', '.csv', '.csv.gz',
+                       '.tsv', '.tsv.gz', '.geojson', '.geojson.gz')
+SUPPLEMENTAL_FAMILIES = ('abroad_grad', 'campus_news', 'cc_inventory', 'city311', 'eia_api',
+                         'forms', 'ids', 'investigations', 'w5_student_evidence')
+LOGGER_SERIES = ('capmetro-vehicles', 'lubbock-registration', 'tamu-garages',
+                 'tamu-registration', 'ut-dining', 'ut-garages', 'waitz',
+                 'westlafayette-registration-202720', 'westwood-registration-27S',
+                 'westwood-registration-27W')
 
 def dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
@@ -84,8 +88,8 @@ def read_json(path):
         return json.load(f)
 
 def campus_from_path(path):
-    name = path.name.lower()
-    return next((c for c in CAMPUS_HOSTS if name.startswith(c)), '')
+    return next((campus for campus in CAMPUS_HOSTS
+                 if any(campus in part.lower() for part in path.parts)), '')
 
 def stable_copy(source, target):
     """Copy once; detect an input replaced during a read without locking its owner."""
@@ -96,7 +100,7 @@ def stable_copy(source, target):
         shutil.copyfile(source, temporary)
     else:
         with source.open('rb') as src, temporary.open('wb') as raw:
-            with gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as dst:
+            with gzip.GzipFile(filename='', fileobj=raw, mode='wb', compresslevel=4, mtime=0) as dst:
                 shutil.copyfileobj(src, dst, 1024 * 1024)
     after = source.stat()
     if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns):
@@ -105,7 +109,7 @@ def stable_copy(source, target):
     temporary.replace(target)
     return before.st_size
 
-def iter_rows(path):
+def iter_rows(path, document=None):
     """Yield source-level rows; nested structures remain available in record_json."""
     name = path.name.removesuffix('.gz')
     opener = gzip.open if path.name.endswith('.gz') else open
@@ -123,7 +127,7 @@ def iter_rows(path):
         with opener(path, 'rt', encoding='utf-8-sig', newline='') as f:
             yield from csv.DictReader(f, delimiter='\t' if name.endswith('.tsv') else ',')
         return
-    value = read_json(path)
+    value = read_json(path) if document is None else document
     if isinstance(value, list):
         for row in value:
             yield row if isinstance(row, dict) else {'value': row}
@@ -132,64 +136,39 @@ def iter_rows(path):
         if key:
             for row in value[key]:
                 yield row if isinstance(row, dict) else {'value': row}
+        elif name.startswith('academics--') and isinstance(value.get('courses'), dict):
+            for course, row in value['courses'].items():
+                yield {'course_key': course, **row}
+        elif name.startswith('class-sections') and isinstance(value.get('terms'), list):
+            for term in value['terms']:
+                for section in term.get('sections', []):
+                    yield {'term_code': term['code'], 'term_name': term['name'], **section}
         elif path.name not in ('manifest.json.gz', 'meta.json.gz', 'licenses.json.gz'):
             yield value
 
-def prepare_database(path):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        path.unlink()
-    db = sqlite3.connect(path, timeout=60)
-    db.executescript('''
-        PRAGMA journal_mode=OFF;
-        PRAGMA synchronous=OFF;
-        CREATE TABLE records (
-          dataset TEXT NOT NULL, campus TEXT, source_file TEXT NOT NULL,
-          row_number INTEGER NOT NULL, record_id TEXT, entity_id TEXT,
-          observed_at TEXT, source_url TEXT, record_json TEXT NOT NULL,
-          PRIMARY KEY (source_file, row_number));
-        CREATE TABLE places (
-          campus TEXT NOT NULL, property_id TEXT NOT NULL, name TEXT,
-          address TEXT, url TEXT, housing_type TEXT, in_finder INTEGER,
-          record_json TEXT NOT NULL, PRIMARY KEY(campus,property_id));
-        CREATE TABLE room_quotes (
-          campus TEXT NOT NULL, property_id TEXT NOT NULL, quote_id TEXT,
-          amount REAL, payer_basis TEXT, payment_period TEXT, payment_count INTEGER,
-          lease_dates TEXT, checked_at TEXT, source_url TEXT, record_json TEXT NOT NULL);
-        CREATE TABLE source_files (
-          dataset TEXT NOT NULL, campus TEXT, path TEXT PRIMARY KEY,
-          original_bytes INTEGER, compressed_bytes INTEGER, row_count INTEGER,
-          source_generated_at TEXT, snapshot_at TEXT NOT NULL);
-    ''')
-    return db
-
-def import_source(db, root, relative, dataset, input_bytes, snapshot_at, csv_writer):
-    path = root / relative
-    campus = campus_from_path(path)
-    count = 0
-    generated = None
+def write_records(out, relative, dataset, writer, campus=''):
+    path = out / relative
+    if not path.name.endswith(STRUCTURED_SUFFIXES):
+        return 0
+    document = None
     if path.name.endswith(('.json.gz', '.geojson.gz')):
-        data = read_json(path)
-        if isinstance(data, dict):
-            generated = first_scalar(data, ['generated_at', 'captured_at', 'as_of', 'built_at'])
-            campus = scalar(data.get('campus')) or campus
-        del data
-    for i, record in enumerate(iter_rows(path), 1):
+        document = read_json(path)
+        if isinstance(document, dict):
+            campus = scalar(document.get('campus')) or campus
+    count = 0
+    for number, record in enumerate(iter_rows(path, document), 1):
         row_campus = scalar(record.get('campus')) or campus
-        rid = first_scalar(record, ['observation_id', 'record_id', 'id', 'key', 'crn', 'CRN'])
-        entity = first_scalar(record, ['property_id', 'building_id', 'course_id', 'course', 'id'])
-        observed = first_scalar(record, ['observed_at', 'captured_at', 'checked_at', 'checkedAt', 'date', 'timestamp'])
-        row = [dataset, row_campus, relative.as_posix(), i, rid, entity,
-               observed, source_url(record), dump(record)]
-        if dataset not in RAW_ONLY_FAMILIES:
-            db.execute('INSERT INTO records VALUES (?,?,?,?,?,?,?,?,?)', row)
-        csv_writer.writerow(row)
+        rid = first_scalar(record, ['observation_id', 'record_id', 'source_unit_uuid', 'id', 'key', 'crn', 'CRN'])
+        entity = first_scalar(record, ['property_id', 'canonical_property_id', 'collector_property_id',
+                                       'building_id', 'course_id', 'course_key',
+                                       'course', 'entity_key', 'location_id', 'code', 'id'])
+        observed = first_scalar(record, ['observed_at', 'captured_at', 'checked_at', 'checkedAt',
+                                         'checkedOn', 'date', 'timestamp', 'retrieved_at'])
+        writer.writerow([dataset, row_campus, relative.as_posix(), number, rid, entity,
+                         observed, source_url(record), dump(record)])
         count += 1
-    entry = dict(dataset=dataset, campus=campus, path=relative.as_posix(),
-                 original_bytes=input_bytes, compressed_bytes=path.stat().st_size,
-                 row_count=count, source_generated_at=generated, snapshot_at=snapshot_at)
-    db.execute('INSERT INTO source_files VALUES (?,?,?,?,?,?,?,?)', list(entry.values()))
-    return entry
+    return count
+
 
 def export_places(db, out, live, audits):
     registry = {}
@@ -237,78 +216,205 @@ def export_places(db, out, live, audits):
         writer.writerows(cursor)
     return len(registry)
 
+def acceptable(path):
+    return path.is_file() and not path.name.startswith('.') and path.name.endswith(STRUCTURED_SUFFIXES)
+
+
+def discovered_files(feeds, audits, families):
+    groups = {}
+
+    def add(dataset, root, source, prefix):
+        relative = prefix / source.relative_to(root)
+        if not relative.name.endswith(('.gz', '.zip')):
+            relative = relative.with_name(relative.name + '.gz')
+        groups.setdefault(dataset, []).append((source, relative))
+
+    if feeds:
+        collected = Path('data/raw/collected')
+        for family in families:
+            directory = feeds / family
+            for source in sorted(directory.glob('*')):
+                if acceptable(source) and source.name != 'checkpoint.json':
+                    add(family, directory, source, collected / family)
+            for location in ('history', 'backfill'):
+                for source in sorted((directory / location).rglob('*')):
+                    if acceptable(source):
+                        add(family, directory, source, collected / family)
+        if 'gtfs' in families:
+            directory = feeds / 'gtfs'
+            for source in sorted((directory / 'zips').glob('*.zip')):
+                add('gtfs', directory, source, collected / 'gtfs')
+        if 'capmetro-rt' in families:
+            directory = feeds / 'capmetro-rt'
+            for source in sorted(directory.rglob('*')):
+                if not source.is_file():
+                    continue
+                if source.name.endswith(('.pb.gz', '.zip')) and source.parent.name != 'fixtures':
+                    add('capmetro-rt', directory, source, collected / 'capmetro-rt')
+        if 'loggers' in families:
+            directory = feeds / 'loggers'
+            for series in LOGGER_SERIES:
+                for source in sorted((directory / series).glob('*.jsonl*')):
+                    if acceptable(source):
+                        if source.suffix == '.jsonl' and source.with_suffix('.jsonl.gz').is_file():
+                            relative = Path(series) / 'uncompressed-segments' / (source.name + '.gz')
+                            groups.setdefault('loggers', []).append((source, collected / 'loggers' / relative))
+                        else:
+                            add('loggers', directory, source, collected / 'loggers')
+        for family in ('austin_appraisal', 'austin_permits'):
+            if family not in families:
+                continue
+            directory = feeds / family
+            for location in ('raw', 'year_raw'):
+                for source in sorted((directory / location).glob('*.gz')):
+                    add(family, directory, source, collected / family)
+        if 'clery' in families:
+            directory = feeds / 'clery'
+            for source in sorted((directory / '_raw').glob('*.json')):
+                add('clery', directory, source, collected / 'clery')
+
+    if audits:
+        acquisition = Path('data/raw/acquisition')
+        ut = audits / 'utaustin/acquisition/batches'
+        ut_snapshots = sorted(ut.glob('batch-*-consistent-snapshot'))
+        if ut_snapshots:
+            latest = ut_snapshots[-1]
+            for source in sorted(latest.glob('*')):
+                if acceptable(source):
+                    add('ut_acquisition', ut, source, acquisition / 'utaustin/ut_acquisition')
+        for source in sorted((ut / 'exact-units').glob('*')):
+            if acceptable(source):
+                # Source CSV is the alternate encoding. Index the equivalent JSONL once.
+                family = 'ut_exact_units' if '.jsonl' in source.name else 'ut_exact_units_formats'
+                add(family, ut, source, acquisition / 'utaustin' / family)
+        tamu = audits / 'collegestation/acquisition'
+        batches = tamu / 'batches'
+        latest = sorted(batches.glob('batch-*-primary-snapshot.jsonl.gz'))
+        if latest:
+            source = latest[-1]
+            add('tamu_acquisition', batches, source, acquisition / 'collegestation/tamu_acquisition')
+            summary = source.with_name(source.name.removesuffix('.gz') + '.summary.json')
+            if summary.is_file():
+                add('tamu_acquisition', batches, summary, acquisition / 'collegestation/tamu_acquisition')
+        primary_payloads = sorted(batches.glob('publisher-structured-primary-*.jsonl.gz'))
+        if primary_payloads:
+            source = primary_payloads[-1]
+            prefix = acquisition / 'collegestation/tamu_publisher_payloads'
+            add('tamu_publisher_payloads', batches, source, prefix)
+            summary = source.with_name(source.name.removesuffix('.gz') + '.summary.json')
+            if summary.is_file():
+                add('tamu_publisher_payloads', batches, summary, prefix)
+        policy = batches / 'batch-01-policy-candidates.jsonl'
+        if policy.is_file():
+            add('tamu_policy_candidates', batches, policy,
+                acquisition / 'collegestation/tamu_policy_candidates')
+        baseline = tamu / 'public-baseline'
+        for source in sorted(baseline.glob('*')):
+            if acceptable(source):
+                add('tamu_published_baseline', baseline, source,
+                    acquisition / 'collegestation/tamu_published_baseline')
+        academic = tamu / 'academic'
+        for source in sorted(academic.rglob('*')):
+            if acceptable(source):
+                add('tamu_academic', academic, source, acquisition / 'collegestation/tamu_academic')
+    return groups
+
+
+def snapshot_published(out, live, audits):
+    if audits is None:
+        raise ValueError('--live requires --audits for supplemental published registries')
+    (out / 'data/tables').mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(':memory:') as db:
+        from build_database import SCHEMA
+        db.executescript(SCHEMA)
+        export_places(db, out, live, audits)
+    for campus in CAMPUS_HOSTS:
+        assets = live / campus / 'assets'
+        filename = 'housing/finder/places.json' if campus == 'utaustin' else 'assets/fg/finder/places.json'
+        target = out / 'data/raw/published' / campus
+        stable_copy(assets / filename, target / 'finder.json.gz')
+        shutil.copyfile(assets / '_version.json', target / 'release.json')
+
+
+def strip_withheld_schedule_link(path):
+    """Preserve the institution's course row while removing an excluded rating-site link."""
+    ratings_link = re.compile(r'https?://[^\s<>"\']*ratemyprofessors\.com[^\s<>"\']*', re.I)
+    temporary = path.with_name(path.name + '.public')
+    with gzip.open(path, 'rt', encoding='utf-8') as source, gzip_text(temporary) as target:
+        for line in source:
+            if 'ratemyprofessors.com' in line.lower():
+                record = json.loads(line)
+                record['notes'] = ratings_link.sub('[link omitted]', record['notes'])
+                line = dump(record) + '\n'
+            target.write(line)
+    temporary.replace(path)
+
+
+def export(out, groups, reuse, reindex=False):
+    tables = out / 'data/tables'
+    tables.mkdir(parents=True, exist_ok=True)
+    csv.field_size_limit(2**31 - 1)
+    for dataset, files in sorted(groups.items()):
+        table = tables / (dataset + '.csv.gz')
+        old_paths = set()
+        if reuse and not reindex and dataset in FAMILIES and table.is_file():
+            old_root = out / 'data/raw/collected' / dataset
+            old_paths = {p.relative_to(out) for p in old_root.glob('*.gz')}
+        pending = [(s, r) for s, r in files if r not in old_paths]
+        if not pending:
+            continue
+        temporary = table.with_name(table.name + '.tmp')
+        count = 0
+        if old_paths:
+            shutil.copyfile(table, temporary)
+            mode = 'ab'  # concatenated gzip members, one CSV header
+        else:
+            mode = 'wb'
+        with gzip.open(temporary, mode, compresslevel=4) as binary:
+            with io.TextIOWrapper(binary, encoding='utf-8', newline='') as stream:
+                writer = csv.writer(stream)
+                if not old_paths:
+                    writer.writerow(INDEX_COLUMNS)
+                for source, relative in pending:
+                    target = out / relative
+                    if not (reuse and target.is_file()):
+                        if source.name.endswith('.zip'):
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copyfile(source, target)
+                        else:
+                            stable_copy(source, target)
+                    if dataset in REVIEWED_FAMILIES and target.name.endswith(STRUCTURED_SUFFIXES):
+                        prepare_public_payload(target)
+                    if relative == Path('data/raw/collected/schedules/storrs.jsonl.gz'):
+                        strip_withheld_schedule_link(target)
+                    if dataset == 'ut_exact_units_formats' or 'summary' in source.name.lower():
+                        continue
+                    count += write_records(out, relative, dataset, writer, campus_from_path(relative))
+        temporary.replace(table)
+        print(f'{dataset}: {len(pending):,} additional source files, {count:,} indexed rows', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--feeds', type=Path, required=True)
-    parser.add_argument('--live', type=Path, required=True)
-    parser.add_argument('--audits', type=Path, required=True)
+    parser.add_argument('--feeds', type=Path)
+    parser.add_argument('--live', type=Path)
+    parser.add_argument('--audits', type=Path)
     parser.add_argument('--output', type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument('--families', nargs='+', default=FAMILIES)
-    parser.add_argument('--skip-record-index', action='store_true')
+    parser.add_argument('--families', nargs='+', default=[*FAMILIES, *SUPPLEMENTAL_FAMILIES,
+                                                          'capmetro-rt', 'loggers'])
+    parser.add_argument('--datasets', nargs='+', help='Only write these discovered dataset groups')
+    parser.add_argument('--reindex', action='store_true', help='Rewrite selected record tables from frozen files')
+    parser.add_argument('--reuse', action='store_true', help='Extend the frozen baseline without recopying it')
     args = parser.parse_args()
-    out = args.output.resolve()
-    stamp = datetime.now(timezone.utc).isoformat()
-    (out / 'data/tables').mkdir(parents=True, exist_ok=True)
-    db = prepare_database(out / '.build/field-guide.sqlite')
-    manifest, failures = [], []
-    place_count = export_places(db, out, args.live, args.audits)
-    for campus in CAMPUS_HOSTS:
-        assets = args.live / campus / 'assets'
-        source = assets / ('housing/finder/places.json' if campus == 'utaustin' else 'assets/fg/finder/places.json')
-        relative = Path('data/raw/published') / campus / 'finder.json.gz'
-        original_bytes = stable_copy(source, out / relative)
-        version = read_json(assets / '_version.json')
-        version_file = out / 'data/raw/published' / campus / 'release.json'
-        version_file.write_text(json.dumps(version, indent=2) + '\n')
-        manifest.append(dict(dataset='published_finder', campus=campus, path=relative.as_posix(),
-                             original_bytes=original_bytes, compressed_bytes=(out / relative).stat().st_size,
-                             row_count=len(read_json(source)['places']),
-                             source_generated_at=version.get('built_at'), snapshot_at=stamp))
-    for family in args.families:
-        source_dir = args.feeds / family
-        if not source_dir.is_dir():
-            continue
-        files = [p for p in sorted(source_dir.iterdir()) if p.is_file() and
-                 p.name.endswith(('.json', '.jsonl', '.jsonl.gz', '.json.gz', '.csv', '.tsv', '.geojson'))]
-        table_path = out / 'data/tables' / (family + '.csv.gz')
-        family_count = 0
-        with gzip_text(table_path) as table:
-            writer = csv.writer(table)
-            writer.writerow(INDEX_COLUMNS)
-            for source in files:
-                filename = source.name if source.name.endswith('.gz') else source.name + '.gz'
-                relative = Path('data/raw/collected') / family / filename
-                try:
-                    size = stable_copy(source, out / relative)
-                    if args.skip_record_index:
-                        continue
-                    entry = import_source(db, out, relative, family, size, stamp, writer)
-                    manifest.append(entry)
-                    family_count += entry['row_count']
-                except Exception as error:
-                    failures.append(dict(dataset=family, file=source.name, error=str(error)))
-        db.commit()
-        print(f'{family}: {len(files)} source files, {family_count:,} indexed records', flush=True)
-    db.executescript('''CREATE INDEX records_dataset_campus ON records(dataset,campus);
-                       CREATE INDEX records_entity ON records(campus,entity_id);
-                       CREATE INDEX quotes_property ON room_quotes(campus,property_id);''')
-    db.commit()
-    assert db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
-    counts = dict(places=place_count,
-                  finder_places=db.execute('SELECT COUNT(*) FROM places WHERE in_finder=1').fetchone()[0],
-                  room_quotes=db.execute('SELECT COUNT(*) FROM room_quotes').fetchone()[0],
-                  indexed_records=db.execute('SELECT COUNT(*) FROM records').fetchone()[0],
-                  source_files=len(manifest), dataset_families=len(set(x['dataset'] for x in manifest)))
-    counts['by_campus'] = {c: db.execute('SELECT COUNT(*) FROM places WHERE campus=?', (c,)).fetchone()[0]
-                           for c in CAMPUS_HOSTS}
-    counts['by_dataset'] = dict(db.execute('SELECT dataset,COUNT(*) FROM records GROUP BY dataset'))
-    db.close()
-    (out / 'data/manifest.json').write_text(json.dumps(dict(
-        schema_version='1.0', snapshot_at=stamp, counts=counts, files=manifest,
-        sqlite_raw_only_families=sorted(RAW_ONLY_FAMILIES), snapshot_failures=failures), indent=2) + '\n')
-    print(json.dumps(dict(snapshot_at=stamp, counts=counts, failures=failures)), flush=True)
-    if failures:
-        raise SystemExit(2)
+    if not any((args.feeds, args.live, args.audits)):
+        parser.error('Pass --feeds, --live or --audits')
+    if args.live:
+        snapshot_published(args.output, args.live, args.audits)
+    groups = discovered_files(args.feeds, args.audits, args.families)
+    if args.datasets:
+        groups = {dataset: files for dataset, files in groups.items() if dataset in args.datasets}
+    export(args.output, groups, args.reuse, args.reindex)
+
 
 if __name__ == '__main__':
     main()

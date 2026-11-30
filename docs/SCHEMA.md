@@ -16,29 +16,33 @@ An installment amount is retained as an installment. A monthly estimate or norma
 
 ## Collected records
 
-Every dataset-family CSV and SQLite `records` share:
+The dataset-family CSVs and SQLite `records` share the source and identity fields below. CSVs and the Python reader’s `record_payloads` view expose the payload as `record_json`.
 
 | Column | Meaning |
 |---|---|
 | dataset | Collector/feed family |
 | campus | Source campus key, where present |
 | source_file | Relative path to the preserved raw file |
-| row_number | One-based row within that raw file's primary record array or JSONL/CSV |
+| row_number | One-based row of the source record projection |
 | record_id | Original observation/row identifier, where present |
 | entity_id | Original property/building/course identifier, where present |
 | observed_at | Original observation/capture/check time, where directly available |
 | source_url | Original source URL, where directly available |
 | record_json | Full source-structured record |
 
-`(source_file, row_number)` is unique. Nested arrays are retained inside their parent record. A row count therefore describes indexed source records, not a count of independent facts, apartments or students.
+`(source_file, row_number)` is unique. Nested arrays usually remain with their parent record. The A&M academic section files project sections and carry their term keys. The A&M course-description and prerequisite maps project one record per course. A row count describes indexed source records. Multiple sources and dates can describe the same apartment or course.
 
-The citywide Austin permit corpus is complete in the raw files and its CSV. It is omitted from the portable SQLite record table to avoid duplicating several gigabytes of citywide background data; property-linked civic records remain indexed. The manifest lists these raw-only families.
+SQLite stores matching record payloads as zlib-compressed UTF-8 JSONL blocks. The `record_index` table links each `(file_id, row_number)` to its block. `record_blocks.first_row` identifies the first row in a block, so its zero-based JSONL offset is `row_number - first_row`. [`scripts/read_database.py`](../scripts/read_database.py) provides the SQLite `record_payloads` view without extensions. Both the citywide Austin permit corpus and property-linked civic sources are indexed.
+
+A zero `source_files.row_count` means the source is carried without a row projection. Examples include alternate encodings, metadata, empty arrays, original transit protobufs, and native GTFS ZIP files. The raw archive includes these files.
 
 ## Raw files and snapshots
 
 Files under `data/raw/collected/<family>/` preserve the source schema, including declared split parts. A small root JSON can point to multiple JSONL parts; read those declarations when loading a feed. JSON and CSV sources are gzip-compressed for transport. Existing gzip parts keep their original compression.
 
-`data/manifest.json` records export time, each file's source generation time where available, row counts and sizes. Published guide snapshots also retain their public release metadata. An interrupted or replaced input is reported instead of silently mixing that file's bytes.
+`data/manifest.json` records the packaging time, source generation time for published releases where provided, row counts and compressed sizes. Published guide snapshots carry their public release metadata. A capture date can differ from the date the university or operator reported. The November 2026 archive preserves public structured data and its source references. The raw archive also carries publisher GTFS ZIPs and CapMetro wire-format protobuf captures. Embedded credentials and signed parameters are redacted where discovered. One Storrs course note retains its course row with an excluded ratings link removed. The manifest names affected files.
+
+UT Austin’s acquisition contains its consistent batch of properties, sources and observations, and a separate exact-unit dataset. Use left joins from `observations.jsonl.gz` on `property_id` and `source_id` to the corresponding property and source files. In the frozen batch, 46 observations have no source ID, one has no property ID, and 2,825 refer to 92 collector property IDs outside the 844-row property file. Texas A&M’s primary-source housing snapshot, published-local baseline and native academic datasets have distinct dataset families. See the acquisition indexes and summaries for their input coverage.
 
 ## Attribution
 
