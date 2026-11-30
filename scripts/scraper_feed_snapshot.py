@@ -48,7 +48,7 @@ def refresh(origin, output, guard, runner=subprocess.run):
     data['checked_at'] = datetime.now(timezone.utc).isoformat()
     output = Path(output).expanduser()
     output.parent.mkdir(parents=True,exist_ok=True)
-    temporary = output.with_suffix('.tmp')
+    temporary = output.with_name(output.name+f'.{os.getpid()}.tmp')
     temporary.write_text(json.dumps(data,indent=2)+'\n')
     temporary.chmod(0o600)
     temporary.replace(output)
