@@ -334,11 +334,11 @@ async function register(request, db) {
   const result = await withLease(db, async now => {
     const statements = [];
     for (const source of selected.values()) {
-      statements.push(sql(db, 'INSERT OR IGNORE INTO enrolled_sources(id, enrolled_at) VALUES (?, ?)', source.id, now));
+      statements.push(sql(db, 'INSERT OR IGNORE INTO enrolled_sources(id, enrolled_at) VALUES (?, ?) RETURNING id', source.id, now));
       statements.push(sql(db, `INSERT OR IGNORE INTO source_state(id, next_due) VALUES (?, ?)`, source.id, now));
     }
     const counts = await db.batch(statements);
-    const newlyEnrolled = counts.filter((_, index) => index % 2 === 0).reduce((sum, result) => sum + result.meta.changes, 0);
+    const newlyEnrolled = counts.filter((_, index) => index % 2 === 0).reduce((sum, result) => sum + result.results.length, 0);
     return {accepted: selected.size, newly_enrolled: newlyEnrolled};
   });
   return json(result, result.busy ? 409 : 200);

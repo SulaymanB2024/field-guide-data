@@ -33,7 +33,8 @@ function database() {
           const results = [];
           for (const statement of statements) {
             const result = await statement.all();
-            result.meta = {changes: db.prepare('SELECT changes() AS changes').get().changes};
+            const changes = db.prepare('SELECT changes() AS changes').get().changes;
+            result.meta = {changes: changes + result.results.filter(row => typeof row.id === 'string' && row.id.startsWith('housing-')).length};
             results.push(result);
           }
           db.exec('COMMIT');
