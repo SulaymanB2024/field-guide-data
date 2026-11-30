@@ -1,6 +1,7 @@
 const responseLimit = 1_500_000;
 const requestTimeLimit = 12_000;
 export const originHost = hostname => hostname.replace(/^www\./, '');
+export const accFloorplanFormat = 'json-acc-floorplans';
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 
 function allowed(url, source, archiveTime) {
@@ -54,7 +55,17 @@ export async function boundedBody(response, limit) {
   return {bytes, complete, detail};
 }
 
-function outcome(response, body, format, didValidate) {
+function validAccFloorplans(bytes, url) {
+  try {
+    const list = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    return String(list?.FloorplanListID) === new URL(url).pathname.split('/').at(-1) &&
+      Array.isArray(list.Terms) && list.Terms.every(term => Array.isArray(term?.Attributes));
+  } catch {
+    return false;
+  }
+}
+
+function outcome(response, body, source, didValidate) {
   if (response.status === 304) return didValidate ? 'unchanged' : 'unexpected_304';
   if (response.status === 429) return 'rate_limited';
   if ([401, 403, 407, 451].includes(response.status)) return 'access_denied';
@@ -66,8 +77,9 @@ function outcome(response, body, format, didValidate) {
     /<title>\s*(?:just a moment|access denied|verify you are human|attention required)/i.test(tail)) {
     return 'challenge';
   }
-  if (format?.startsWith('json') && !/^[{\[]/.test(tail)) return 'unexpected_format';
+  if (source.format?.startsWith('json') && !/^[{\[]/.test(tail)) return 'unexpected_format';
   if (!body.complete) return 'partial';
+  if (source.format === accFloorplanFormat && !validAccFloorplans(body.bytes, source.url)) return 'unexpected_format';
   return body.bytes.length ? 'captured' : 'empty';
 }
 
@@ -97,7 +109,8 @@ export async function capture(source, {archiveTime, state, budget, admitRequest,
         ? 'application/json, */*;q=0.5'
         : 'text/html,application/json,text/plain,application/pdf,*/*;q=0.5',
     });
-    const validations = !archiveTime && url.href === state?.active_url && state.good_capture;
+    const validations = source.format !== accFloorplanFormat && !archiveTime &&
+      url.href === state?.active_url && state.good_capture;
     if (validations && state.etag) headers.set('If-None-Match', state.etag);
     if (validations && state.last_modified) headers.set('If-Modified-Since', state.last_modified);
     const didValidate = headers.has('If-None-Match') || headers.has('If-Modified-Since');
@@ -130,7 +143,7 @@ export async function capture(source, {archiveTime, state, budget, admitRequest,
 
     if (archiveTime) evidence.archiveTime = url.pathname.match(/^\/web\/(\d{14})id_\//)?.[1] ?? archiveTime;
     const body = await boundedBody(response, Math.min(budget, responseLimit));
-    const result = outcome(response, body, source.format, didValidate);
+    const result = outcome(response, body, source, didValidate);
     if (result === 'unchanged') {
       return {...evidence, outcome: result, complete: true, bodyHash: state.good_capture};
     }
@@ -138,7 +151,7 @@ export async function capture(source, {archiveTime, state, budget, admitRequest,
     const bytes = body.bytes;
     const bodyHash = bytes.length ? await hashBytes(bytes) : null;
     let downloadAllowed = false;
-    if (source.publicData && !archiveTime && result === 'captured') {
+    if (source.publicData && source.format !== accFloorplanFormat && !archiveTime && result === 'captured') {
       try {
         JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
         downloadAllowed = true;

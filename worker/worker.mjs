@@ -1,8 +1,10 @@
-import {boundedBody, capture, hashBytes, nextDue, originHost} from './capture.mjs';
+import {accFloorplanFormat, boundedBody, capture, hashBytes, nextDue, originHost} from './capture.mjs';
 import {sourceIndex, sources} from './sources.mjs';
 import approvedSources from './approved-housing-sources.json' with {type: 'json'};
 
 const approvedIndex = new Map(approvedSources.map(source => [source.id, source]));
+const priorityHousingIds = approvedSources.filter(source => source.format === accFloorplanFormat).map(source => source.id);
+const priorityHousingParams = priorityHousingIds.map(() => '?').join(', ');
 
 const storageLimit = 250_000_000;
 const budgetCaps = {
@@ -174,17 +176,23 @@ async function tick(db, mode = 'scheduled') {
     const {sources_per_tick: maxAttempts} = await first(db, 'SELECT sources_per_tick FROM collector_state WHERE id=1');
     const tickRequests = {remaining: originAttemptsPerTick};
     const fixedIds = sources.map(source => source.id);
-    const fixedStates = await all(db, `SELECT ${stateColumns} FROM source_state
-      WHERE id IN (${fixedIds.map(() => '?').join(', ')})`, ...fixedIds);
-    const enrolledStates = await all(db, `SELECT ${stateColumns} FROM source_state
-      WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
-      ORDER BY next_due, id LIMIT 100`, now);
-    const states = new Map([...fixedStates, ...enrolledStates].map(state => [state.id, state]));
+    const [fixedStates, priorityStates, enrolledStates] = await db.batch([
+      sql(db, `SELECT ${stateColumns} FROM source_state
+        WHERE id IN (${fixedIds.map(() => '?').join(', ')})`, ...fixedIds),
+      sql(db, `SELECT ${stateColumns} FROM source_state
+        WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
+        AND id IN (${priorityHousingParams}) ORDER BY next_due, id`, now, ...priorityHousingIds),
+      sql(db, `SELECT ${stateColumns} FROM source_state
+        WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
+        AND id NOT IN (${priorityHousingParams}) ORDER BY next_due, id LIMIT 100`, now, ...priorityHousingIds),
+    ]);
+    const housingDue = [...priorityStates.results, ...enrolledStates.results];
+    const states = new Map([...fixedStates.results, ...housingDue].map(state => [state.id, state]));
     const coreDue = sources.filter(source => {
       const state = states.get(source.id);
       return !state?.paused && (state?.next_due ?? 0) <= now;
     }).sort((left, right) => (states.get(left.id)?.next_due ?? 0) - (states.get(right.id)?.next_due ?? 0));
-    const due = [...coreDue, ...enrolledStates.map(state => approvedIndex.get(state.id)).filter(Boolean)];
+    const due = [...coreDue, ...housingDue.map(state => approvedIndex.get(state.id)).filter(Boolean)];
     const hosts = new Set((await all(db, 'SELECT hostname FROM host_pacing WHERE next_due>?', now))
       .map(row => row.hostname));
     const job = await first(db, `SELECT jobs.id, source_id, archive_time FROM jobs
@@ -233,9 +241,9 @@ async function status(db, url) {
   const {last_tick_at, last_tick_finished, ticks, unique_bytes, enrolled_count,
     origin_requests_per_day, captured_bytes_per_day, sources_per_tick} = metrics.results[0];
   return json({
-    sources: page.map(({id, campus, campuses, family, publisher, url, minutes, property_ids}) => {
+    sources: page.map(({id, campus, campuses, family, publisher, url, format, minutes, property_ids}) => {
       const state = stateMap.get(id);
-      return {id, campus, campuses, family, publisher, url, property_ids, interval_minutes: state?.interval_minutes ?? minutes,
+      return {id, campus, campuses, family, publisher, url, format, property_ids, interval_minutes: state?.interval_minutes ?? minutes,
         paused: Boolean(state?.paused), pause_reason: state?.pause_reason ?? null, next_due: state?.next_due || null, last_attempt: state?.last_attempt ?? null,
         last_success: state?.last_success ?? null, last_outcome: state?.last_outcome ?? null,
         consecutive_failures: state?.consecutive_failures ?? 0, latest_body_hash: state?.good_capture ?? null};

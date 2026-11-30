@@ -12992,6 +12992,7 @@
     "family": "housing",
     "publisher": "www.americancampus.com",
     "url": "https://www.americancampus.com/api/lightning/floorplans/671",
+    "format": "json-acc-floorplans",
     "minutes": 360,
     "property_ids": [
       "utaustin:the-block"
@@ -13062,6 +13063,7 @@
     "family": "housing",
     "publisher": "www.americancampus.com",
     "url": "https://www.americancampus.com/api/lightning/floorplans/700",
+    "format": "json-acc-floorplans",
     "minutes": 360,
     "property_ids": [
       "collegestation:the-callaway-house"
@@ -13076,6 +13078,7 @@
     "family": "housing",
     "publisher": "www.americancampus.com",
     "url": "https://www.americancampus.com/api/lightning/floorplans/702",
+    "format": "json-acc-floorplans",
     "minutes": 360,
     "property_ids": [
       "collegestation:callaway-villas"
@@ -25472,6 +25475,36 @@
     ],
     "campuses": [
       "utaustin"
+    ]
+  },
+  {
+    "id": "housing-9f543bcb9b37d908855b",
+    "campus": "westlafayette",
+    "family": "housing",
+    "publisher": "www.americancampus.com",
+    "url": "https://www.americancampus.com/api/lightning/floorplans/402",
+    "format": "json-acc-floorplans",
+    "minutes": 360,
+    "property_ids": [
+      "westlafayette:campus-edge-on-pierce"
+    ],
+    "campuses": [
+      "westlafayette"
+    ]
+  },
+  {
+    "id": "housing-42b941ba50402bfc45aa",
+    "campus": "orlando",
+    "family": "housing",
+    "publisher": "www.americancampus.com",
+    "url": "https://www.americancampus.com/api/lightning/floorplans/526",
+    "format": "json-acc-floorplans",
+    "minutes": 360,
+    "property_ids": [
+      "orlando:plaza-on-university"
+    ],
+    "campuses": [
+      "orlando"
     ]
   }
 ]

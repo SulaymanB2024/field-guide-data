@@ -4,7 +4,8 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import approved from './approved-housing-sources.json' with {type: 'json'};
 import app from './worker.mjs';
-import {capture} from './capture.mjs';
+import {accFloorplanFormat, capture} from './capture.mjs';
+import {sources} from './sources.mjs';
 
 const token = 'f'.repeat(48);
 const scheme = readFileSync(new URL('schema.sql', import.meta.url), 'utf8');
@@ -229,4 +230,63 @@ test('six due sources are checked in one scheduled tick, one initial request per
   assert.equal(status.limits.sources_per_tick, 6);
   assert.equal(status.collector.ticks, 1);
   assert.ok(status.collector.last_tick_finished >= status.collector.last_tick_at);
+});
+
+test('native housing lists precede the older bulk backlog and scheduled bodies stay private', async t => {
+  const {db, env, request, post} = fixture();
+  const [older, ...backlog] = approved.filter(source => !source.format).slice(0, 101);
+  const native = approved.find(source => source.id === 'housing-9f543bcb9b37d908855b');
+  const sameHost = approved.find(source => source.id === 'housing-42b941ba50402bfc45aa');
+  const records = [older, ...backlog];
+  const register = body => post('register', {body: JSON.stringify(body)});
+  assert.equal((await register(records.slice(0, 100))).status, 200);
+  assert.equal((await register(records.slice(100))).status, 200);
+  db.exec('UPDATE source_state SET next_due=1');
+  for (const source of sources) {
+    db.prepare('INSERT INTO source_state(id, paused) VALUES (?, 1)').run(source.id);
+  }
+  assert.equal((await register([native, sameHost])).status, 200);
+  db.prepare('UPDATE source_state SET next_due=2 WHERE id=?').run(native.id);
+  const document = {FloorplanListID: 402, Terms: [{Attributes: [{MinPrice: 1000, MaxPrice: 1200}]}]};
+  const contacted = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    contacted.push(url);
+    if (url !== native.url) return new Response('<html>housing</html>');
+    assert.match(options.headers.get('Accept'), /^application\/json/);
+    return Response.json(document);
+  });
+
+  await app.scheduled({cron: '*/5 * * * *', scheduledTime: Date.now()}, env);
+  assert.equal(contacted[0], native.url);
+  assert.equal(contacted.includes(sameHost.url), false);
+  assert.ok(contacted.length > 1 && contacted.length <= 6);
+
+  const history = await (await request('/v1/runs?source=' + native.id + '&mode=scheduled')).json();
+  const [run] = history.runs;
+  assert.equal(run.outcome, 'captured');
+  assert.equal(run.complete, 1);
+  assert.equal((await request('/v1/data/' + run.id)).status, 404);
+  const privatePath = '/v1/admin/capture/' + run.id;
+  assert.equal((await request(privatePath)).status, 401);
+  const raw = await request(privatePath, {authenticated: true});
+  assert.equal(raw.headers.get('X-Content-Sha256'), run.body_hash);
+  assert.deepEqual(await raw.json(), document);
+});
+
+test('native housing validates the full response and matching list without trusting legacy validators', async () => {
+  const source = {url: 'https://approved.test/floorplans/402', format: accFloorplanFormat, publicData: true};
+  const state = {active_url: source.url, etag: '"legacy"', good_capture: 'legacy'};
+  const run = document => capture(source, {
+    state, budget: 100_000, admitRequest: async () => true,
+    send: async (url, {headers}) => {
+      assert.equal(headers.has('If-None-Match'), false);
+      return new Response(document);
+    },
+  });
+  const valid = await run('{"FloorplanListID":402,"Terms":[]}');
+  assert.equal(valid.outcome, 'captured');
+  assert.equal(valid.downloadAllowed, false);
+  for (const bad of ['{"FloorplanListID":526,"Terms":[]}', '{"FloorplanListID":402,"Terms":[{}]}', '{"FloorplanListID":402']) {
+    assert.equal((await run(bad)).outcome, 'unexpected_format');
+  }
 });

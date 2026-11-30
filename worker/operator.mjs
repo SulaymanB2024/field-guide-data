@@ -43,8 +43,12 @@ async function change(action, params = {}, body, mediaType) {
 }
 
 if (action === 'register') {
-  const selected = source ? registry.filter(entry => entry.id === source || entry.campuses?.includes(source)) : registry;
-  if (!selected.length) throw new Error('Registry contains no matching source or campus.');
+  const selectors = [source, value, ...extra].filter(Boolean);
+  const matches = (entry, selector) => entry.id === selector || entry.campuses?.includes(selector);
+  if (selectors.some(selector => !registry.some(entry => matches(entry, selector)))) {
+    throw new Error('Registry contains no matching source or campus for at least one selector.');
+  }
+  const selected = selectors.length ? registry.filter(entry => selectors.some(selector => matches(entry, selector))) : registry;
   let enrolled = 0;
   for (let offset = 0; offset < selected.length; offset += 100) {
     const result = await change('register', {}, JSON.stringify(selected.slice(offset, offset + 100)), 'application/json');

@@ -1,5 +1,7 @@
 # Field Guide raw collector
 
+The native-list priority update in this source revision is prepared for release. The production collector continues on its previous deployed version while the deployment approval gate is unresolved.
+
 The scheduled Cloudflare Worker gives the guide network a shared acquisition queue and a dated audit trail. The Worker and its D1 database are named `field-guide-raw-data`. The existing Campus Streams Worker, routes and database operate separately.
 
 ## Read the collector
@@ -14,6 +16,8 @@ Timestamps in API output are Unix milliseconds UTC. The scheduled handler record
 
 The pinned sources include UT Austin and Texas A&M official housing rates and policies, Texas A&M AggieSearch, AppFolio listing feeds and selected exact units, and university library-hour feeds. The approved bulk registry is generated from existing property identifiers and official source links. Enrollment makes a source eligible for collection. Its own check result shows whether the source responded and usable bytes were kept.
 
+Enrolled American Campus Communities floor-plan lists for The Block, Callaway House, Callaway Villas, Campus Edge on Pierce, and Plaza on University take priority over bulk housing URLs when due. Each list carries the publisher's term and floor-plan attributes, including quoted ranges where supplied. These sources require a complete JSON response with the matching list ID and are kept in authenticated storage. The collector downloads the whole list every six hours by default so it can validate the native structure, and stores each distinct body only once.
+
 ## Operate the queue
 
 Set `COLLECTOR_ADMIN_TOKEN` in the operator process or use the `Field Guide Raw Collector` item in Mac Keychain. The helper reads that item only for the production collector's HTTPS origin and sends it in the request header. Admin requests require `Authorization: Bearer` with the matching Worker secret. For off-machine use, deploy or rotate the secret via the authenticated Cloudflare account.
@@ -27,7 +31,7 @@ node operator.mjs "$collector_url" resume ut-libcal
 node operator.mjs "$collector_url" backfill ut-bent-tree-unit-1 20240209172912
 ```
 
-`register` accepts an optional campus or exact approved source ID. `POST /v1/admin/register` accepts 1–100 approved registry objects per request and preserves the schedule of sources already enrolled. `run-now` checks an explicit source, including one paused for cron, subject to pacing and budget. `backfill` queues an exact Wayback timestamp and checks the archive redirect against the source URL. `GET /v1/admin/run/<id>` returns the full metadata and redirect chain. `GET /v1/admin/capture/<id>` returns stored bytes.
+`register` accepts optional campus names or exact approved source IDs. `POST /v1/admin/register` accepts 1–100 approved registry objects per request and preserves the schedule of sources already enrolled. `run-now` checks an explicit source, including one paused for cron, subject to pacing and budget. `backfill` queues an exact Wayback timestamp and checks the archive redirect against the source URL. `GET /v1/admin/run/<id>` returns the full metadata and redirect chain. `GET /v1/admin/capture/<id>` returns stored bytes.
 
 Import a captured file without touching the origin again. Use its original observation timestamp. `import-manifest` accepts an array of up to 100 entries, each with `file`, `media_type`, `source`, `method`, `observed_at`, and optional `evidence_url`, `archive_time`, `http_status`, `complete`, or `publish`. Supported methods are `browser`, `wayback`, `common_crawl`, `manual_http`, and `factual_export`. Use `publish: "facts"` for complete factual JSON/CSV reviewed for public release. Browser rendering and Common Crawl lookup run separately and import via this format.
 
