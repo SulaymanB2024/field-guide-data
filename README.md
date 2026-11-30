@@ -77,3 +77,7 @@ Code is MIT licensed. [Data attribution and licensing](DATA_LICENSE.md) covers t
 ## Collection update · November 30, 2026
 
 Public page collectors can request an exact `Accept: text/html` representation through `bounded_http.fetch(url, headers={"Accept": "text/html"})`. This exposes complete HTML on publishers that otherwise return a stripped JSON fragment. The existing source admission, byte limits, deadlines and TLS checks still apply. The HTTP reader passed 22 offline tests and the HTML header contract passed three additional tests.
+
+## Local collection deadlines
+
+A local job budget that expires before a source connection raises a typed acquisition deadline. The request guard keeps that event separate from a proxy outage and releases the unused source-pacing slot. Real proxy timeouts still use the existing failure circuit. Run `python3 -B -m unittest test_network_guard test_bounded_http test_admission_deadline` from `scripts/` for the 43 focused transport checks.

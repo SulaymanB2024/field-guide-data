@@ -105,7 +105,31 @@ def pre_source_attestation_failure(error):
     return isinstance(error, AttestationUnavailable)
 
 
+def pre_source_deadline(error):
+    """Recognize only typed local budget failures known to precede source I/O."""
+    if error is None:
+        return False
+    try:
+        from bounded_http import AcquisitionDeadline
+    except ImportError:
+        return False
+    pending, seen = [error], set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, AcquisitionDeadline):
+            return True
+        for nested in (getattr(item, '__cause__', None), getattr(item, 'reason', None)):
+            if isinstance(nested, BaseException):
+                pending.append(nested)
+    return False
+
+
 def transport_failure(error):
+    if pre_source_deadline(error):
+        return False
     pending, seen = [error], set()
     while pending:
         item = pending.pop()
@@ -231,10 +255,10 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
     finally:
         _local.depth = 0
         state = load_state(root)
-        # A stale proof rejected before HTTP did not consume this data slot.
+        # A proof rejection or local budget expiry before HTTP used no data slot.
         # Keep actual source errors, zero-body successes and transfers paced.
         if (data_paced and ticket.get('bytes', 0) == 0
-                and pre_source_attestation_failure(error)):
+                and (pre_source_attestation_failure(error) or pre_source_deadline(error))):
             state['small_started_at'] = previous_small_started_at
         if attestation and error:
             state.update(attestation_cooldown_until=time.time()+60,

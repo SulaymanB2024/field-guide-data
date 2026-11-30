@@ -28,6 +28,10 @@ ATTEST_URL = 'https://am.i.mullvad.net/json'
 UA = 'FieldGuideDataBot/1.0 (public-data research)'
 
 
+class AcquisitionDeadline(TimeoutError):
+    """A local job budget expired before a source connection was attempted."""
+
+
 @dataclass(frozen=True)
 class Capture:
     original_url: str
@@ -175,7 +179,7 @@ def _deadline():
     if end:
         remaining = min(remaining, end - time.time())
     if remaining <= 0:
-        raise TimeoutError('network acquisition deadline reached')
+        raise AcquisitionDeadline('network acquisition deadline reached')
     return time.monotonic() + remaining
 
 
@@ -228,7 +232,7 @@ def _transaction(url, method, limit, headers=None):
         def connect_proxy(_address, *_args, **_kw):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError('bounded source connect deadline')
+                raise AcquisitionDeadline('bounded source connect deadline')
             sock.settimeout(remaining)
             sock.connect(PROXY)
             return sock
@@ -257,7 +261,7 @@ def _transaction(url, method, limit, headers=None):
             if time.monotonic() >= deadline:
                 return replace(capture, reason='timeout', truncated=True)
             return capture
-        except ssl.SSLCertVerificationError:
+        except (ssl.SSLCertVerificationError, AcquisitionDeadline):
             raise
         except _WireLimit as exc:
             raise ValueError('HTTP headers exceed the wire budget') from exc
