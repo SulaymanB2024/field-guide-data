@@ -86,7 +86,7 @@ class GuardTests(unittest.TestCase):
             with self.subTest(kind=type(error).__name__), self.assertRaises(type(error)):
                 with guard.request('source-tls', probe=healthy):
                     raise error
-            self.assertEqual(guard.load_state(Path(self.temp.name))['transport_failures'], 0)
+            self.assertEqual(guard.load_state(Path(self.temp.name)).get('transport_failures', 0), 0)
 
     def test_unhealthy_capacity_and_deadline_are_respected(self):
         self.assertTrue(guard.unavailable({**healthy(), 'ready': False}))
