@@ -73,3 +73,7 @@ Sources include university publications, property operators and public listing s
 
 Code is MIT licensed. [Data attribution and licensing](DATA_LICENSE.md) covers the original Field Guide compilation and source-specific material.
 
+
+## Collection update · November 30, 2026
+
+Public page collectors can request an exact `Accept: text/html` representation through `bounded_http.fetch(url, headers={"Accept": "text/html"})`. This exposes complete HTML on publishers that otherwise return a stripped JSON fragment. The existing source admission, byte limits, deadlines and TLS checks still apply. The HTTP reader passed 22 offline tests and the HTML header contract passed three additional tests.

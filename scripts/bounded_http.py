@@ -180,7 +180,7 @@ def _deadline():
 
 
 def validate_source_headers(url, headers=None):
-    """Only normal public modal headers; no credentials or cross-origin referer."""
+    """Public modal hints or exact HTML negotiation; no credentials."""
     if headers is None:
         return {}
     if not isinstance(headers, dict):
@@ -191,12 +191,16 @@ def validate_source_headers(url, headers=None):
         if not isinstance(key, str) or not isinstance(value, str):
             raise ValueError('source header strings required')
         name = key.lower()
-        if name in seen or name not in ('x-requested-with', 'referer'):
-            raise ValueError('only distinct X-Requested-With and Referer headers allowed')
+        if name in seen or name not in ('x-requested-with', 'referer', 'accept'):
+            raise ValueError('only distinct public AJAX hints and HTML Accept allowed')
         seen.add(name)
         if not value.isascii() or any(ord(c) < 32 or ord(c) == 127 for c in value):
             raise ValueError('invalid source header characters')
-        if name == 'x-requested-with':
+        if name == 'accept':
+            if value != 'text/html':
+                raise ValueError('explicit Accept must be exactly text/html')
+            canonical['Accept'] = value
+        elif name == 'x-requested-with':
             if value != 'XMLHttpRequest':
                 raise ValueError('exact public XMLHttpRequest header required')
             canonical['X-Requested-With'] = value
