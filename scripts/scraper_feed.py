@@ -18,6 +18,8 @@ import termios
 import textwrap
 import time
 import tty
+import subprocess
+import signal
 from dataclasses import dataclass
 import unicodedata
 from contextlib import closing
@@ -243,6 +245,12 @@ class Desk:
         self.visible_workers = []
         self.source_counts = {}
         self.source_warnings = []
+        self.control_reader = None
+        self.control = {}
+        self.control_at = 0
+        self.control_job = None
+        self.control_message = ''
+        self.control_job_started = 0
 
     def ordered_workers(self):
         priority = {label: index for index, label in enumerate(self.config.get('roots', {}).values())}
@@ -336,6 +344,14 @@ class Desk:
 
     def poll(self):
         now = time.time()
+        if self.control_job and self.control_job.poll() is None and now-self.control_job_started>35:
+            self.close_control_job()
+            self.control_message='Cloud status refresh timed out; the previous snapshot is preserved.'
+        if self.control_job and self.control_job.poll() is not None:
+            stdout,stderr=self.control_job.communicate()
+            self.control_message = 'Cloud snapshot refreshed.' if self.control_job.returncode==0 else 'Refresh blocked: '+clean(stderr.strip().splitlines()[-1] if stderr.strip() else 'existing guard refused')
+            self.control_job = None
+            self.control_at = 0
         if now - self.discovered > 10:
             self.discover()
             self.discover_other_sources()
@@ -351,6 +367,46 @@ class Desk:
         self.poll_collectors()
         current = (cloud.get('captures'), cloud.get('manual_ticks'))
         self.previous = current
+        if now-self.control_at >= 5:
+            try:
+                from scraper_feed_control import ControlReader
+                if self.control_reader is None:
+                    self.control_reader = ControlReader(self.config,home=HOME)
+                self.control = self.control_reader.poll(now=now)
+                self.control_at = now
+            except ImportError:
+                pass
+            except (OSError,ValueError) as error:
+                self.control = {'panels':[{'id':'status','title':'Control status','state':'unknown','summary':type(error).__name__,'details':[]}]}
+
+    def refresh_cloud_status(self):
+        config=self.config.get('control',{})
+        if self.control_job:
+            self.control_message='A status refresh is already running.'
+            return
+        bootstrap=config.get('transport_bootstrap')
+        origin=config.get('worker_origin')
+        output=config.get('budget_file')
+        if not bootstrap or not origin or not output:
+            self.control_message='Status refresh is not configured by the transport owner.'
+            return
+        python=config.get('transport_python') or sys.executable
+        self.control_job=subprocess.Popen([python,bootstrap,str(Path(__file__).resolve().with_name('scraper_feed_snapshot.py')),'--origin',origin,'--output',output],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
+        self.control_job_started=time.time()
+        self.control_message='Refreshing one status page through the existing transport guard…'
+
+    def close_control_job(self):
+        if not self.control_job:
+            return
+        if self.control_job.poll() is None:
+            os.killpg(self.control_job.pid,signal.SIGTERM)
+            try:self.control_job.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.control_job.pid,signal.SIGKILL)
+                self.control_job.communicate()
+        else:
+            self.control_job.communicate()
+        self.control_job=None
 
     def poll_collectors(self):
         jobs = []
@@ -409,6 +465,22 @@ class Desk:
 
 
 PALETTE = {'accent': '38;5;116', 'muted': '38;5;245', 'good': '38;5;151', 'warn': '38;5;221', 'title': '1;38;5;255', 'label': '38;5;180', 'selected': '1;38;5;255;48;5;237'}
+_RUNNER_CACHE = {}
+
+
+def runner_matches(pid,script):
+    try:pid=int(pid)
+    except (TypeError,ValueError):return False
+    if pid<=0:return False
+    key=(pid,script)
+    cached=_RUNNER_CACHE.get(key)
+    if cached and time.monotonic()-cached[0]<5:return cached[1]
+    try:
+        result=subprocess.run(['ps','-p',str(pid),'-o','command='],capture_output=True,text=True,timeout=1)
+        live=result.returncode==0 and script in result.stdout
+    except (OSError,subprocess.SubprocessError):live=False
+    _RUNNER_CACHE[key]=(time.monotonic(),live)
+    return live
 
 
 def style(text, tone, color):
@@ -424,12 +496,8 @@ def cloud_summary(desk):
     if fresh and time.time()-fresh > 180:
         state = 'STALE'
     if cloud.get('runner_pid') and state == 'RUNNING':
-        try:
-            os.kill(int(cloud['runner_pid']), 0)
-        except ProcessLookupError:
-            state = 'STOPPED'
-        except (PermissionError, ValueError):
-            state = 'UNKNOWN'
+        script=str(Path(desk.config['cloud_file']).with_name('cloud_window.py')) if desk.config.get('cloud_file') else 'cloud_window.py'
+        if not runner_matches(cloud['runner_pid'],script):state='STOPPED'
     return f"Cloud {state.lower()} · {cloud.get('captures', '?')} captures · {cloud.get('manual_ticks', '?')} rounds", 'good' if state == 'RUNNING' else 'warn'
 
 
@@ -453,7 +521,9 @@ def wrapped(text, width, limit=None):
     return chunks or ['']
 
 
-def render(desk, width=110, height=40, page=0, paused=False, color=False, history=0, detail=None, group='All', selected=None, anchor=None, roster=False):
+def render(desk, width=110, height=40, page=0, paused=False, color=False, history=0, detail=None, group='All', selected=None, anchor=None, roster=False, dashboard=False, section=0, control_detail=False):
+    if dashboard:
+        return render_control(desk,width,height,color,section,control_detail,history),1
     width, height = max(20,width), max(8,height)
     inner = width-4
     now = time.time()
@@ -496,12 +566,12 @@ def render(desk, width=110, height=40, page=0, paused=False, color=False, histor
         usage = [
             ('USAGE  ·  Newest worker updates appear at the bottom.','accent'),
             ('Space pause/resume   PgUp/PgDn history   g follow live   Tab change topic','normal'),
-            ('w worker list   j/k select   Enter details   Esc back   q quit','muted'),
+            ('d dashboard   w worker list   j/k select   Enter details   Esc back   q quit','muted'),
         ]
     else:
         usage = [
             ('USAGE · Space pause · g live','accent'),
-            ('w workers · j/k pick · Enter read','normal'),
+            ('d dashboard · w workers · Enter read','normal'),
             ('Tab topics · PgUp/PgDn history','muted'),
             ('Esc back · q quit','muted'),
         ]
@@ -622,6 +692,89 @@ def present(view, previous=None):
     return view
 
 
+def render_control(desk,width,height,color=False,section=0,expanded=False,scroll=0):
+    width,height=max(20,width),max(12,height)
+    inner=width-4
+    lines=[]
+    def row(text='',tone=''):
+        lines.append('  '+style(fit(text,inner),tone,color))
+    now=time.time()
+    row('CONTROL DESK  /  FIELD GUIDE','title')
+    row(f"{len(desk.workers)} workers · refresh 5s · {datetime.now().astimezone():%H:%M:%S}" if width<100 else f"{len(desk.workers)} workers tracked  ·  local status refreshed every 5s  ·  {datetime.now().astimezone():%H:%M:%S %Z}",'accent')
+    row(desk.control_message or ('Select panel · Enter details · d stream' if width<100 else 'Select a panel for details. u refreshes the public cloud snapshot through the current guard.'),'muted')
+    row('─'*inner,'muted')
+    panels=list(desk.control.get('panels',[]))
+    # Worker activity uses the same live source as the stream.
+    count=sum(w.state(now)=='RECENT' for w in desk.workers.values())
+    panels.insert(0,{'id':'workers','title':'Workers','state':'live','summary':f'{count} recent / {len(desk.workers)} tracked','details':[f'{w.name}: {w.state(now).lower()} · {w.tool or w.update}' for w in desk.ordered_workers()]})
+    section%=max(1,len(panels))
+    active=panels[section]
+    footer=4
+    budget=max(1,height-len(lines)-footer)
+    def tone(state):
+        state=str(state).lower()
+        if state in ('ok','healthy','live','ready','running','pass'):
+            return 'good'
+        if any(key in state for key in ('error','fail','hold','block','paused','stale','warn')):
+            return 'warn'
+        return 'muted'
+    if expanded:
+        row(active['title'].upper()+'  ·  '+str(active.get('state','unknown')).upper(),tone(active.get('state')))
+        detail=[]
+        for part in wrapped(active.get('summary',''),inner):detail.append((part,'title'))
+        detail.append(('', ''))
+        for item in active.get('details',[]):
+            for part in wrapped(str(item),inner):detail.append((part,'normal'))
+            detail.append(('', ''))
+        for item in active.get('actions',[]):
+            for part in wrapped('Existing control: '+str(item),inner):detail.append((part,'label'))
+        for text,kind in detail[scroll:scroll+max(0,budget-1)]:row(text,kind)
+    else:
+        columns_count=2 if width>=100 else 1
+        card_width=(inner-3)//2 if columns_count==2 else inner
+        card_height=6
+        visible_rows=max(1,budget//card_height)
+        selected_row=section//columns_count
+        start_row=max(0,selected_row-visible_rows+1)
+        start=start_row*columns_count
+        displayed=panels[start:start+visible_rows*columns_count]
+        for base in range(0,len(displayed),columns_count):
+            cards=[]
+            for number,panel in enumerate(displayed[base:base+columns_count],start+base):
+                selected=number==section
+                state=str(panel.get('state','unknown'))
+                heading=('› ' if selected else '  ')+panel['title']+' · '+state.upper()
+                card=[(heading,'selected' if selected else tone(state))]
+                card.extend((part,'title') for part in wrapped(panel.get('summary','No status'),card_width,2))
+                details=panel.get('details',[])
+                if details:card.extend((part,'muted') for part in wrapped(str(details[0]),card_width,1))
+                updated=panel.get('updated_at')
+                if updated:
+                    at=stamp(updated) if isinstance(updated,str) else updated
+                    card.append(('Updated '+age(now-at)+' ago','muted'))
+                card=card[:card_height-1]
+                while len(card)<card_height:card.append(('', ''))
+                cards.append(card)
+            for index in range(card_height):
+                if len(cards)==1 or columns_count==1:
+                    text,kind=cards[0][index];row(text,kind)
+                else:
+                    left,lk=cards[0][index];right,rk=cards[1][index]
+                    left=fit(left,card_width);left+=' '*max(0,card_width-columns(left))
+                    lines.append('  '+style(left,lk,color)+style(' │ ','muted',color)+style(fit(right,card_width),rk,color))
+    while len(lines)<height-footer:row()
+    row('─'*inner,'muted')
+    if width<100:
+        row('USAGE · Tab/j/k panel · Enter details','accent')
+        row('d stream · r refresh · u cloud','muted')
+        row('↑/↓ read · Esc back · q quit','muted')
+    else:
+        row('USAGE · Tab or j/k select · Enter details · d stream','accent')
+        row('↑/↓ read details · r local refresh · u cloud status · Esc back · q quit','muted')
+        row('Collection and release controls stay with their existing owners.','muted')
+    return '\n'.join(lines[:height])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config',type=Path,default=DEFAULT_CONFIG)
@@ -629,6 +782,7 @@ def main(argv=None):
     parser.add_argument('--scope',choices=('all','collection'),help='All active teams (default), or configured collection roots')
     parser.add_argument('--once',action='store_true',help='Print one view')
     parser.add_argument('--stream',action='store_true',help='Append full written updates as they arrive')
+    parser.add_argument('--dashboard',action='store_true',help='Open the control overview instead of the stream')
     parser.add_argument('--width',type=int)
     parser.add_argument('--height',type=int)
     args = parser.parse_args(argv)
@@ -641,7 +795,7 @@ def main(argv=None):
     desk.poll()
     if args.once or (not (sys.stdout.isatty() and sys.stdin.isatty()) and not args.stream):
         size = shutil.get_terminal_size((120,44))
-        print(render(desk,args.width or size.columns,args.height or max(size.lines,44))[0])
+        print(render(desk,args.width or size.columns,args.height or max(size.lines,44),dashboard=args.dashboard)[0])
         return 0
     if args.stream:
         def emit(event,backfill=False):
@@ -670,9 +824,10 @@ def main(argv=None):
     previous_terminal = termios.tcgetattr(sys.stdin)
     group,selected,detail = 'All',None,None
     paused,history,anchor,roster = False,0,None,False
+    dashboard,section,control_detail = args.dashboard,0,False
     last_view = None
     source_path = Path(__file__).resolve()
-    files = [source_path,source_path.with_name('scraper_feed_sources.py')]
+    files = [source_path,source_path.with_name('scraper_feed_sources.py'),source_path.with_name('scraper_feed_control.py'),source_path.with_name('scraper_feed_snapshot.py')]
     versions = [p.stat().st_mtime_ns if p.exists() else 0 for p in files]
     reload_source = False
     try:
@@ -685,7 +840,7 @@ def main(argv=None):
                 selected = workers[0].id if workers else None
             size = shutil.get_terminal_size((120,44))
             height = args.height or size.lines
-            view,pages = render(desk,args.width or size.columns,height,paused=paused,color='NO_COLOR' not in os.environ,history=history,detail=detail,group=group,selected=selected,anchor=anchor,roster=roster)
+            view,pages = render(desk,args.width or size.columns,height,paused=paused,color='NO_COLOR' not in os.environ,history=history,detail=detail,group=group,selected=selected,anchor=anchor,roster=roster,dashboard=dashboard,section=section,control_detail=control_detail)
             last_view = present(view,last_view)
             current_versions = [p.stat().st_mtime_ns if p.exists() else 0 for p in files]
             if current_versions!=versions:
@@ -696,6 +851,29 @@ def main(argv=None):
             key = os.read(sys.stdin.fileno(),32)
             if key in (b'q',b'\x03'):
                 break
+            if key==b'd':
+                dashboard=not dashboard
+                history,control_detail=0,False
+                continue
+            if dashboard:
+                if key in (b'\t',b'j',b'k'):
+                    section=(section+(-1 if key==b'k' else 1))%max(1,len(desk.control.get('panels',[]))+1)
+                    history=0
+                elif key in (b'\r',b'\n'):
+                    control_detail=not control_detail
+                    history=0
+                elif key==b'\x1b':
+                    if control_detail:control_detail=False
+                    else:dashboard=False
+                    history=0
+                elif key in (b'\x1b[A',b'\x1b[B'):
+                    history=max(0,history+(1 if key==b'\x1b[B' else -1))
+                elif key==b'r':
+                    desk.control_at=0
+                    desk.discovered=0
+                elif key==b'u':
+                    desk.refresh_cloud_status()
+                continue
             if key in (b' ',b'p'):
                 paused = not paused
                 anchor = frozenset(event.key for event in desk.events(group)) if paused else None
@@ -740,6 +918,7 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     finally:
+        desk.close_control_job()
         termios.tcsetattr(sys.stdin,termios.TCSADRAIN,previous_terminal)
         sys.stdout.write('\x1b[?25h\x1b[?1049l')
         sys.stdout.flush()

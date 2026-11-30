@@ -8,7 +8,7 @@ import io
 import os
 from unittest.mock import patch
 
-from scraper_feed import Desk, Tail, Worker, clean, render, columns, Event, present
+from scraper_feed import Desk, Tail, Worker, clean, render, columns, Event, present,runner_matches
 
 
 def message(text, phase='commentary'):
@@ -165,6 +165,26 @@ class FeedTests(unittest.TestCase):
             self.assertIn('q quit',view.splitlines()[-1])
         roster,_=render(desk,140,40,roster=True)
         self.assertIn('│',roster)
+
+    def test_control_overview_and_panel_details_fit_both_widths(self):
+        desk=Desk({},'/nonexistent')
+        desk.control={'panels':[
+            {'id':'queue','title':'Queue','state':'held','summary':'12 ready / 3 held','details':['A documented source hold remains in force.'],'updated_at':time.time()},
+            {'id':'pc','title':'Remote PC','state':'unknown','summary':'No heartbeat configured','details':['Local Mac measurements are shown separately.']},
+        ]}
+        for width in (48,140):
+            view,_=render(desk,width,40,dashboard=True,section=1)
+            self.assertEqual(len(view.splitlines()),40)
+            self.assertTrue(all(columns(line)<=width for line in view.splitlines()))
+            self.assertIn('CONTROL DESK',view)
+            self.assertIn('12 ready / 3 held',view)
+            self.assertIn('USAGE','\n'.join(view.splitlines()[-4:]))
+            detail,_=render(desk,width,40,dashboard=True,section=1,control_detail=True)
+            self.assertIn('documented source hold',detail)
+
+    def test_reused_pid_without_the_runner_command_is_not_alive(self):
+        with patch('scraper_feed.subprocess.run',return_value=type('Result',(),{'returncode':0,'stdout':'python another_job.py'})()):
+            self.assertFalse(runner_matches(987654321,'cloud_window.py'))
 
 
 if __name__ == '__main__':
