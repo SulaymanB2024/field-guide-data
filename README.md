@@ -4,7 +4,7 @@ Open research data about housing, academic choices, costs and campus services at
 
 This repository contains collection tools, schemas and selected datasets already published by the Field Guide network. Detailed raw research, unpublished joins and photo archives are maintained in a private research warehouse.
 
-The November 2026 research snapshot includes historical and current structured observations, native campus datasets, and the published housing registry and room quotes. Large datasets are distributed as release downloads.
+The public snapshot contains the published housing registry and room quotes. Full research snapshots, including historical and current structured observations and native campus datasets, are distributed through releases in the private research warehouse.
 
 ## Campuses
 
@@ -33,7 +33,7 @@ print(places.groupby('campus').size())
 
 Each indexed source table has the same outer columns: dataset, campus, source file, row number, record ID, entity ID, observation time, source URL and the original JSON record. Fields inside the JSON preserve the source's schema. [Schema notes](docs/SCHEMA.md) describe the tables and identifiers.
 
-Decompress `field-guide.sqlite.gz` with `gunzip` and open it with SQLite. Use `places` and `room_quotes` for published housing, `records` for indexed source rows, and `source_files` for the raw file inventory.
+For an authorized research snapshot, decompress `field-guide.sqlite.gz` with `gunzip` and open it with SQLite. Use `places` and `room_quotes` for published housing, `records` for indexed source rows, and `source_files` for the raw file inventory. The full database is currently private; the collection and reader code here is public.
 
 ```sql
 SELECT name, address, url
