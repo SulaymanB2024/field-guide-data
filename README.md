@@ -61,6 +61,8 @@ The raw data does not require a complete lease, resolved conflict or website com
 
 ## Collection and reproducibility
 
+[Pipeline notes](docs/PIPELINE.md) describe raw capture, normalization, the private warehouse and research tables. [The shared network guard](scripts/network_guard.py) serializes local collection and bounded uploads, pauses on proxy capacity or host load, and retains a shared cooldown after transport errors.
+
 [`scripts/export.py`](scripts/export.py) snapshots structured collector feeds and published guide assets and writes the raw files and CSV tables. [`scripts/build_database.py`](scripts/build_database.py) builds SQLite and the manifest from that snapshot. [`scripts/package_release.py`](scripts/package_release.py) assembles the downloads. See each command's `--help` for input roots and options.
 
 Sources include university publications, property operators and public listing systems, municipal/county data, federal datasets and historical web captures. Individual records and source manifests retain URLs, capture dates and source-specific attribution.

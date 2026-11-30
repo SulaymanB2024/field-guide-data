@@ -1,0 +1,92 @@
+import json
+import multiprocessing
+import os
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+import network_guard as guard
+
+
+def healthy():
+    return {'ready': True, 'pid': 0, 'load_1m': 0, 'headroom': 1000, 'rss_bytes': 1024}
+
+
+def contender(directory, events, crash=False):
+    os.environ['FG_NET_GUARD_STATE'] = directory
+    with guard.request('test', probe=healthy):
+        events.put(('entered', time.monotonic()))
+        if crash:
+            os._exit(0)
+        time.sleep(0.08)
+        events.put(('left', time.monotonic()))
+
+
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.env = patch.dict(os.environ, {'FG_NET_GUARD_STATE': self.temp.name, 'FG_NET_GUARD_DEADLINE': '0'})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.temp.cleanup()
+
+    def test_separate_processes_do_not_overlap(self):
+        ctx = multiprocessing.get_context('spawn')
+        events = ctx.Queue()
+        children = [ctx.Process(target=contender, args=(self.temp.name, events)) for _ in range(2)]
+        for child in children:
+            child.start()
+        for child in children:
+            child.join(8)
+            self.assertEqual(child.exitcode, 0)
+        order = [events.get(timeout=1)[0] for _ in range(4)]
+        self.assertEqual(order, ['entered', 'left', 'entered', 'left'])
+
+    def test_dead_process_releases_lease(self):
+        ctx = multiprocessing.get_context('spawn')
+        events = ctx.Queue()
+        child = ctx.Process(target=contender, args=(self.temp.name, events, True))
+        child.start()
+        child.join(5)
+        self.assertEqual(child.exitcode, 0)
+        with guard.request('after-crash', probe=healthy):
+            pass
+
+    def test_nested_wrapper_does_not_deadlock(self):
+        with guard.request('outer', probe=healthy):
+            with guard.request('inner', probe=healthy):
+                pass
+        self.assertEqual(guard.load_state(Path(self.temp.name))['attempts'], 1)
+
+    def test_transport_failures_share_five_minute_cooldown(self):
+        for _ in range(2):
+            with self.assertRaises(TimeoutError):
+                with guard.request('timeout', probe=healthy):
+                    raise TimeoutError('TLS handshake timed out')
+        state = guard.load_state(Path(self.temp.name))
+        self.assertEqual(state['transport_failures'], 2)
+        self.assertGreater(state['cooldown_until'], time.time() + 295)
+
+    def test_normal_http_error_does_not_trip_shared_circuit(self):
+        with self.assertRaises(guard.urllib.error.HTTPError):
+            with guard.request('missing', probe=healthy):
+                raise guard.urllib.error.HTTPError('https://example.com', 404, 'missing', {}, None)
+        self.assertEqual(guard.load_state(Path(self.temp.name))['transport_failures'], 0)
+
+    def test_unhealthy_capacity_and_deadline_are_respected(self):
+        self.assertTrue(guard.unavailable({**healthy(), 'ready': False}))
+        self.assertTrue(guard.unavailable({**healthy(), 'headroom': 10}))
+        self.assertTrue(guard.unavailable({**healthy(), 'load_1m': 100}))
+        self.assertTrue(guard.unavailable({**healthy(), 'rss_bytes': 2**30}))
+        with patch.dict(os.environ, {'FG_NET_GUARD_DEADLINE': '1'}):
+            with self.assertRaises(TimeoutError):
+                with guard.request('too-late', probe=healthy):
+                    self.fail('deadline allowed outbound work')
+
+
+if __name__ == '__main__':
+    unittest.main()
