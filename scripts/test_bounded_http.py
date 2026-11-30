@@ -110,12 +110,21 @@ class ResponseTests(unittest.TestCase):
         self.assertEqual(c.body, b'')
 
     def test_unsupported_type_and_encoding_keep_headers(self):
-        c = parse(b'HTTP/1.1 200 OK\r\nContent-Type: image/jpeg\r\n\r\nABC')
+        c = parse(b'HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\r\nABC')
         self.assertEqual(c.reason, 'unsupported_content_type')
         self.assertEqual(c.raw_wire, b'')
         c = parse(message(b'data', b'Content-Encoding: br\r\n'))
         self.assertEqual(c.reason, 'unsupported_encoding')
         self.assertEqual(c.encoding, 'br')
+
+    def test_image_and_pdf_bytes_retained_without_decoding(self):
+        for media, body in [(b'image/jpeg',b'\xff\xd8original\xff\xd9'),
+                            (b'application/pdf',b'%PDF-1.7\noriginal bytes')]:
+            with self.subTest(media=media):
+                captured = parse(b'HTTP/1.1 200 OK\r\nContent-Type: '+media+b'\r\nContent-Length: '+str(len(body)).encode()+b'\r\n\r\n'+body)
+                self.assertTrue(captured.complete)
+                self.assertEqual(captured.body,body)
+                self.assertEqual(captured.raw_wire,body)
 
     def test_incomplete_and_invalid_gzip(self):
         for data, reason in [(gzip.compress(b'abc')[:-1], 'incomplete_gzip'), (b'not a gzip', 'invalid_gzip')]:

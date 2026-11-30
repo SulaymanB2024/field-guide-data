@@ -119,7 +119,8 @@ def _read_response(response, url, method, deadline, limit):
         return result('http_status')
     if content_type not in ('text/html', 'application/xhtml+xml', 'application/json',
                             'text/plain', 'text/javascript', 'application/javascript',
-                            'application/x-javascript') and not (
+                            'application/x-javascript', 'application/pdf', 'image/jpeg',
+                            'image/png', 'image/webp', 'image/avif', 'image/gif') and not (
             content_type.startswith('application/') and content_type.endswith('+json')):
         return result('unsupported_content_type')
     if encoding not in ('identity', 'gzip'):
