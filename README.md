@@ -2,7 +2,7 @@
 
 Open research data about housing, academic choices, costs and campus services at ten university communities.
 
-This repository combines Field Guide's published datasets, retained source observations and new collections. Raw structured records remain available alongside the indexed tables, including incomplete observations and multiple observations of the same property or course.
+This repository contains collection tools, schemas and selected datasets already published by the Field Guide network. Detailed raw research, unpublished joins and photo archives are maintained in a private research warehouse.
 
 The November 2026 research snapshot includes historical and current structured observations, native campus datasets, and the published housing registry and room quotes. Large datasets are distributed as release downloads.
 
@@ -15,12 +15,9 @@ UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, 
 - [Property registry](data/tables/places.csv): published housing identities, addresses, guide links and finder membership.
 - [Room and price observations](data/tables/room_quotes.csv.gz): the published finder room rows, with the original record retained.
 - [Raw published datasets](data/raw/published/): source JSON and release information by campus.
-- `field-guide-raw.tar` contains the compressed source files. Collected feeds live under `data/raw/collected/` and the separate UT Austin and Texas A&M acquisitions under `data/raw/acquisition/`.
-- `field-guide-tables.tar` contains the CSV tables. `field-guide.sqlite.gz` contains the standalone SQLite database.
 - [Release manifest](data/manifest.json): snapshot dates, files, dataset sizes and row counts.
-- [Downloadable releases](https://github.com/SulaymanB2024/field-guide-data/releases)
 
-Dataset families include rental prices and history, fees, lease terms, housing eligibility, ownership, inspections, permits, mapped travel, grade distributions, sections, catalogs, degree requirements, transfer, tuition, outcomes and campus services. The manifest identifies the families included in each release.
+Dataset families include rental prices and history, fees, lease terms, housing eligibility, ownership, inspections, permits, mapped travel, grade distributions, sections, catalogs, degree requirements, transfer, tuition, outcomes and campus services. Detailed collections remain private until selected for publication; the public manifest describes only the selected public snapshot.
 
 ## Use the data
 
