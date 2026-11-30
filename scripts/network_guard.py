@@ -135,6 +135,8 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
         raise ValueError('bounded transfer requires a known size of at most 8 MiB')
     if _small_url and _transfer_bytes is not None:
         raise ValueError('choose a source capture or a bounded transfer')
+    attestation = (_small_url == 'https://am.i.mullvad.net/json' and
+                   label in ('fixed-exit-check', 'vpn-direct-attestation'))
     if getattr(_local, 'depth', 0):
         yield {}
         return
@@ -157,11 +159,17 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
             state = load_state(root)
             metrics = probe()
             bounded = bool(_small_url) or _transfer_bytes is not None
+            data_paced = bounded and not attestation
             reason = 'manually paused' if state.get('paused') else unavailable(metrics, include_load=not bounded)
             if _transfer_bytes is not None and state.get('transfer_paused'):
                 reason = 'bounded transfers suspended: ' + state.get('transfer_pause_reason', '')
             wait = max(0, state.get('cooldown_until', 0) - time.time())
-            if bounded and metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
+            if attestation:
+                proof_wait = max(0, state.get('attestation_cooldown_until', 0)-time.time())
+                if proof_wait > wait:
+                    wait = proof_wait
+                    reason = reason or 'fixed-exit proof cooldown'
+            if data_paced and metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
                 pacing = max(0, state.get('small_started_at', 0) + 60 - time.time())
                 if pacing > wait:
                     wait = pacing
@@ -195,7 +203,7 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
             continue
         state.update(holder={'pid': os.getpid(), 'label': label, 'started_at': time.time()},
                      last_health=metrics, waiting_reason=None)
-        if bounded:
+        if data_paced:
             state['small_started_at'] = time.time()
         if _transfer_bytes:
             state['transfer_started_at'] = time.time()
@@ -212,6 +220,11 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
     finally:
         _local.depth = 0
         state = load_state(root)
+        if attestation and error:
+            state.update(attestation_cooldown_until=time.time()+60,
+                         attestation_error=type(error).__name__+': '+str(error)[:180])
+        elif attestation and ticket.get('bytes', 0):
+            state.update(attestation_cooldown_until=0, attestation_error=None)
         if _transfer_bytes is not None:
             try:
                 post = probe()
@@ -228,7 +241,8 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
             state['transport_failures'] = state.get('transport_failures', 0) + 1
             if state['transport_failures'] >= 2:
                 state['cooldown_until'] = time.time() + 300
-        elif error is None or isinstance(error, urllib.error.HTTPError):
+        elif ((error is None and not (attestation and not ticket.get('bytes', 0)))
+              or isinstance(error, urllib.error.HTTPError)):
             state['transport_failures'] = 0
         state.update(holder=None, finished_at=time.time(), attempts=state.get('attempts', 0) + 1,
                      captured_bytes=state.get('captured_bytes', 0) + ticket.get('bytes', 0),

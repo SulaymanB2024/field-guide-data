@@ -37,6 +37,8 @@ Python collectors can use `with network_guard.request('source'):` around the com
 
 Small, explicitly registered text and JSON sources can use `scripts/bounded_http.py`. Each capture has a ten-second deadline and 512 KiB limits on both encoded and decoded bytes. A partial body retains its prefix and status. JavaScript is retained as source text; this reader does not execute it. Under high host load, all small-source workers share a one-request-per-minute allowance.
 
+The internal fixed-exit proof uses its own 16 KiB cap and the same serialized health-checked lane. It does not consume a student-data minute, including when a concurrent refresh makes its HTTP call unnecessary. Failed proofs have a separate shared one-minute cooldown. Data fetches still verify a fresh, route-bound proof under their own lease.
+
 `scripts/finite_jobs.py tick CONFIG` starts configured jobs once, prevents duplicate workers with per-job locks, and retries unsuccessful processes after their configured cooldown. Every configuration requires an absolute end time. A completed process is not restarted, and a running process group is stopped at its deadline. The overnight operator uses a temporary user LaunchAgent to call this command; it creates no indefinite acquisition schedule. This supplements the separately scheduled Cloudflare collector.
 
 Frozen compressed CSV snapshots can also be stored on private dataset branches with a reconstruction script and SHA-256 map. The main catalog links each immutable snapshot. This keeps immediately usable rent tables available while larger raw and media archives are transferred.

@@ -158,6 +158,27 @@ class GuardTests(unittest.TestCase):
             with guard.request('transfer',probe=healthy,_transfer_bytes=1):
                 self.fail('second transfer started inside source reservation')
 
+    def test_cached_fixed_exit_control_uses_no_data_minute_or_error_reset(self):
+        root = Path(self.temp.name)
+        started = time.time()
+        guard.save_state(root, {'small_started_at':started, 'transport_failures':1})
+        with patch.object(guard.time,'sleep',side_effect=AssertionError('proof consumed data pacing')):
+            with guard.request('fixed-exit-check',probe=lambda:{**healthy(),'load_1m':100},
+                               _small_url='https://am.i.mullvad.net/json'):
+                pass
+        state = guard.load_state(root)
+        self.assertEqual(state['small_started_at'], started)
+        self.assertEqual(state['transport_failures'], 1)
+
+    def test_failed_proof_has_its_own_shared_cooldown(self):
+        root = Path(self.temp.name)
+        with self.assertRaises(RuntimeError):
+            with guard.request('fixed-exit-check',probe=healthy,_small_url='https://am.i.mullvad.net/json'):
+                raise RuntimeError('negative fixed-exit proof')
+        state = guard.load_state(root)
+        self.assertGreater(state['attestation_cooldown_until'],time.time()+59)
+        self.assertEqual(state.get('small_started_at',0),0)
+
 
 if __name__ == '__main__':
     unittest.main()
