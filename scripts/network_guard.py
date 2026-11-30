@@ -12,6 +12,7 @@ import os
 import re
 from pathlib import Path
 import signal
+import ssl
 import subprocess
 import sys
 import threading
@@ -95,6 +96,17 @@ def unavailable(metrics, *, include_load=True):
 
 
 def transport_failure(error):
+    pending, seen = [error], set()
+    while pending:
+        item = pending.pop()
+        if id(item) in seen:
+            continue
+        seen.add(id(item))
+        if isinstance(item, ssl.SSLCertVerificationError):
+            return False
+        for nested in (getattr(item, '__cause__', None), getattr(item, 'reason', None)):
+            if isinstance(nested, BaseException):
+                pending.append(nested)
     if isinstance(error, urllib.error.HTTPError):
         return False
     return isinstance(error, (TimeoutError, ConnectionError, urllib.error.URLError)) or any(

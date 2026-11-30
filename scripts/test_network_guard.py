@@ -77,6 +77,17 @@ class GuardTests(unittest.TestCase):
                 raise guard.urllib.error.HTTPError('https://example.com', 404, 'missing', {}, None)
         self.assertEqual(guard.load_state(Path(self.temp.name))['transport_failures'], 0)
 
+    def test_source_certificate_error_does_not_trip_shared_circuit(self):
+        import ssl
+        certificate = ssl.SSLCertVerificationError(1, 'source certificate verification failed')
+        wrapped = ConnectionError('wrapped source certificate')
+        wrapped.__cause__ = certificate
+        for error in (certificate, wrapped, guard.urllib.error.URLError(certificate)):
+            with self.subTest(kind=type(error).__name__), self.assertRaises(type(error)):
+                with guard.request('source-tls', probe=healthy):
+                    raise error
+            self.assertEqual(guard.load_state(Path(self.temp.name))['transport_failures'], 0)
+
     def test_unhealthy_capacity_and_deadline_are_respected(self):
         self.assertTrue(guard.unavailable({**healthy(), 'ready': False}))
         self.assertTrue(guard.unavailable({**healthy(), 'headroom': 10}))

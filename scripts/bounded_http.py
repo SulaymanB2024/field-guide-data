@@ -253,6 +253,8 @@ def _transaction(url, method, limit, headers=None):
             if time.monotonic() >= deadline:
                 return replace(capture, reason='timeout', truncated=True)
             return capture
+        except ssl.SSLCertVerificationError:
+            raise
         except _WireLimit as exc:
             raise ValueError('HTTP headers exceed the wire budget') from exc
         except (OSError, http.client.HTTPException) as exc:
