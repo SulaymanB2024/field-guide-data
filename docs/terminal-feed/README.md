@@ -2,7 +2,7 @@
 
 Run `scraper-feed` or double-click `Collection Desk.command`. It follows all recently active Codex teams, live Claude sessions and configured collection jobs, including workers outside the original scraper team. New teams and descendants are discovered automatically. The default Codex window is four hours; completed turns remain visible as idle until they age out. Claude registrations must match a live process, and explicitly idle sessions stay idle.
 
-On a wide terminal, the worker roster sits beside a larger chronological progress stream. On a narrow terminal, the stream gets the full width; press `w` for the worker list. The overview shows the provider counts, recent/quiet/idle states, confirmed published data coverage and current cloud collection totals. Written progress drives the stream; routine tool calls update activity indicators without flooding it.
+The full-width chronological stream of all workers opens first. A usage guide stays pinned to the bottom. Press `w` for the worker roster beside the stream on wide terminals, or the worker list on narrow terminals. The overview shows provider counts, activity states, confirmed published data coverage and current cloud collection totals. Written progress drives the stream; routine tool calls update activity indicators without flooding it.
 
 | Key | Action |
 |---|---|
@@ -13,7 +13,7 @@ On a wide terminal, the worker roster sits beside a larger chronological progres
 | Space or `p` | Freeze reading while new updates continue to arrive |
 | Page Up / Page Down | Browse stream history |
 | `g` | Return to following live |
-| `w` | Switch roster/stream on narrow terminals |
+| `w` | Show or hide the worker roster |
 | `q` | Close only the viewer |
 
 Paused/history views hold a snapshot of admitted updates. New updates, including older context from a newly discovered worker, count as unread and do not move the text being read. `scraper-feed --stream` appends full messages; late historical context is marked `PRIOR UPDATE`. `--once` prints one view, and `--scope collection` returns to the original configured collection team. `NO_COLOR=1` disables color.
@@ -42,3 +42,5 @@ Install by linking executable `scripts/scraper_feed.py` to `~/.local/bin/scraper
 ## November 30, 2026
 
 Expanded the installed viewer from three collection roots to all recent Codex teams, live Claude registrations and two collection jobs. Shipped the roster/stream layout, topic filters, full worker details, stable history with unread counts, and partial terminal repainting. Seventeen focused checks plus live terminal interaction/resize and 390/1440 visual reviews passed. [Source](https://github.com/SulaymanB2024/field-guide-data/blob/main/scripts/scraper_feed.py). The feed runs locally; no worker coordination or collection schedule changed.
+
+Stream-first update: all-worker streaming now opens full width, with an explicit usage guide pinned below it. The roster is optional at every width. Eighteen focused checks pass; the updated viewer is opened in the foreground at Sulayman's request.

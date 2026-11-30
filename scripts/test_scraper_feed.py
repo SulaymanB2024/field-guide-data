@@ -112,7 +112,7 @@ class FeedTests(unittest.TestCase):
         # The selected summary can advance; the frozen stream stays on the original event.
         self.assertIn('1 NEW',after)
         self.assertIn('Initial public progress',after)
-        stream='\n'.join(line.split('│',1)[-1] for line in after.splitlines() if '│' in line)
+        stream=after.split('STREAMING LIVE',1)[-1].split('USAGE',1)[0]
         self.assertNotIn('New work has arrived',stream)
         live,_=render(desk,120,28)
         self.assertIn('New work has arrived',live)
@@ -145,10 +145,26 @@ class FeedTests(unittest.TestCase):
         other=Worker({'id':'late','agent_path':'','rollout_path':'/nonexistent'},'Late')
         other.record('Backfilled older update',90);desk.workers[other.id]=other
         view,_=render(desk,120,30,paused=True,anchor=anchor,selected='first')
-        stream='\n'.join(line.split('│',1)[-1] for line in view.splitlines() if '│' in line)
+        stream=view.split('STREAMING LIVE',1)[-1].split('USAGE',1)[0]
         self.assertIn('1 NEW',stream)
         self.assertIn('Initial readable update',stream)
         self.assertNotIn('Backfilled older update',stream)
+
+    def test_stream_is_first_and_usage_is_pinned_at_bottom(self):
+        desk=Desk({},'/nonexistent')
+        for key in ('alpha','beta'):
+            worker=Worker({'id':key,'agent_path':'','rollout_path':'/nonexistent'},key)
+            worker.record(key+' public progress',time.time());desk.workers[key]=worker
+        for width in (48,140):
+            view,_=render(desk,width,40)
+            self.assertIn('ALL WORKERS',view)
+            self.assertNotIn('│',view)
+            self.assertIn('alpha public progress',view)
+            self.assertIn('beta public progress',view)
+            self.assertIn('USAGE','\n'.join(view.splitlines()[-4:]))
+            self.assertIn('q quit',view.splitlines()[-1])
+        roster,_=render(desk,140,40,roster=True)
+        self.assertIn('│',roster)
 
 
 if __name__ == '__main__':

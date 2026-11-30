@@ -465,15 +465,16 @@ def render(desk, width=110, height=40, page=0, paused=False, color=False, histor
     if selected_worker not in workers:
         selected_worker = workers[0] if workers else None
     counts = {key: sum(w.state(now)==key for w in desk.workers.values()) for key in ('RECENT','QUIET','IDLE','UNKNOWN')}
+    unknown = f" / {counts['UNKNOWN']} unknown" if counts['UNKNOWN'] else ''
     providers = ' · '.join(f'{count} {name}' for name,count in desk.source_counts.items())
     row('WORKER FEED  /  SULAYMAN'+('   '+providers if width>=100 else ''), 'title')
     clock = datetime.now().astimezone().strftime('%H:%M:%S %Z')
     mode = 'STREAM PAUSED' if paused else 'LIVE'
     if width<70:
         row(f'{mode} · {len(desk.workers)} workers · {clock}','accent')
-        row(f"{counts['RECENT']} recent · {counts['QUIET']} quiet · {counts['IDLE']} idle",'muted')
+        row(f"{counts['RECENT']} recent · {counts['QUIET']} quiet · {counts['IDLE']} idle"+unknown,'muted')
     else:
-        row(f"{mode}  ·  {len(desk.workers)} workers  ·  {counts['RECENT']} recent  /  {counts['QUIET']} quiet  /  {counts['IDLE']} idle  ·  {clock}", 'accent')
+        row(f"{mode}  ·  {len(desk.workers)} workers  ·  {counts['RECENT']} recent  /  {counts['QUIET']} quiet  /  {counts['IDLE']} idle"+unknown+f'  ·  {clock}', 'accent')
     total, published, candidate, baseline = desk.metrics()
     summary = f'Published data: {published:,}/{total:,} priced' if total and published is not None else 'Data checkpoint unavailable'
     if published is not None and baseline is not None:
@@ -491,8 +492,21 @@ def render(desk, width=110, height=40, page=0, paused=False, color=False, histor
     filters = '  '.join('['+g+']' if g==group else g for g in GROUPS)
     row(filters,'label')
     row('─'*inner,'muted')
-    budget = max(1,height-len(lines)-2)
-    wide = width >= 100
+    if width >= 100:
+        usage = [
+            ('USAGE  ·  Newest worker updates appear at the bottom.','accent'),
+            ('Space pause/resume   PgUp/PgDn history   g follow live   Tab change topic','normal'),
+            ('w worker list   j/k select   Enter details   Esc back   q quit','muted'),
+        ]
+    else:
+        usage = [
+            ('USAGE · Space pause · g live','accent'),
+            ('w workers · j/k pick · Enter read','normal'),
+            ('Tab topics · PgUp/PgDn history','muted'),
+            ('Esc back · q quit','muted'),
+        ]
+    budget = max(1,height-len(lines)-len(usage)-1)
+    wide = width >= 100 and roster
     left_width = min(39, max(29,inner//3)) if wide else 0
     right_width = inner-left_width-3 if wide else inner
     left = []
@@ -555,9 +569,8 @@ def render(desk, width=110, height=40, page=0, paused=False, color=False, histor
         right = right[history:history+budget]
     else:
         mode = f'{unread} NEW · reading history' if anchor is not None else 'following live'
-        right.append((f'PROGRESS STREAM  ·  {mode}', 'accent'))
-        if not wide and selected_worker:
-            right.append((f'Selected: {selected_worker.name} · Enter for detail','muted'))
+        scope = 'ALL WORKERS' if group=='All' else group.upper()
+        right.append((f'{scope}  ·  STREAMING LIVE  ·  {mode}', 'accent'))
         content = []
         for event in reversed(events[:150]):
             # Events have a stable identity; only written updates and measured deltas enter the stream.
@@ -588,10 +601,8 @@ def render(desk, width=110, height=40, page=0, paused=False, color=False, histor
             text,tone = right[index] if index<len(right) else ('','')
             row(text,tone)
     row('─'*inner,'muted')
-    if detail:
-        row('Esc back · ↑/↓ read · j/k worker · Space pause · q quit','muted')
-    else:
-        row('j/k worker · Enter focus · Tab filter · Space pause · PgUp history · g live · q quit' if wide else 'w workers · Enter · Space pause · q quit','muted')
+    for text,tone in usage:
+        row(text,tone)
     return '\n'.join(lines[:height]), max(1,math.ceil(len(workers)/slots))
 
 

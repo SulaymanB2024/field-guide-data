@@ -1,6 +1,6 @@
 # Collection desk design references
 
-The terminal is the product. Use a compact measure, a stable reading order and restrained color. Keep the worker roster beside the main chronological stream; use a full-width stream and switchable roster in narrow terminals. Published data and provider/state counts form the small overview. No decorative graphs or invented task percentages.
+The terminal is the product. Sulayman's latest direction puts the full-width all-worker stream first, with a usage guide pinned below it. The roster is optional. Use a compact measure, stable reading order and restrained color. Published data and provider/state counts form the small overview. No decorative graphs or invented task percentages.
 
 | Date | Reference | Screenshot | Take | Avoid | Used in | Added by |
 |---|---|---|---|---|---|---|
