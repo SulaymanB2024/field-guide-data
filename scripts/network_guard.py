@@ -10,6 +10,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -17,6 +18,25 @@ import time
 import urllib.error
 
 _local = threading.local()
+_transport_probe = None
+_command_environment = None
+
+
+def configure_transport(*, probe=None, command_env=None):
+    """Install process-local, verified transport callbacks; no system changes."""
+    global _transport_probe, _command_environment
+    if probe is not None and not callable(probe):
+        raise TypeError('probe must be callable')
+    if command_env is not None and not callable(command_env):
+        raise TypeError('command_env must be callable')
+    _transport_probe, _command_environment = probe, command_env
+
+
+def command_environment():
+    result = _command_environment() if _command_environment else os.environ.copy()
+    if not isinstance(result, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in result.items()):
+        raise TypeError('command transport callback must return a string environment')
+    return result
 
 
 def state_dir():
@@ -61,14 +81,14 @@ def health():
             'rss_bytes': rss, 'load_1m': os.getloadavg()[0]}
 
 
-def unavailable(metrics):
+def unavailable(metrics, *, include_load=True):
     if not metrics['ready']:
         return 'proxy health is unready'
-    if metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
+    if include_load and metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
         return 'host load is high'
-    if metrics.get('headroom') is not None and metrics['headroom'] < 256:
+    if metrics.get('headroom') is None or metrics['headroom'] < 256:
         return 'proxy descriptor headroom is low'
-    if metrics.get('rss_bytes') is not None and metrics['rss_bytes'] > 768 * 1024 * 1024:
+    if metrics.get('rss_bytes') is None or metrics['rss_bytes'] > 768 * 1024 * 1024:
         return 'proxy resident memory is high'
     return None
 
@@ -81,24 +101,51 @@ def transport_failure(error):
                                                'connection reset', 'failed to connect', 'unexpected eof'))
 
 
+def small_allowed(url, root=None):
+    if url == 'https://am.i.mullvad.net/json':
+        return True
+    try:
+        return url in json.loads(((root or state_dir()) / 'allowed-small.json').read_text()).get('urls', [])
+    except (FileNotFoundError, json.JSONDecodeError):
+        return False
+
+
+def check_deadline():
+    deadline = float(os.environ.get('FG_NET_GUARD_DEADLINE', '0'))
+    if deadline and time.time() >= deadline:
+        raise TimeoutError('Overnight network deadline reached')
+
+
 @contextmanager
-def request(label='collector', probe=health):
+def request(label='collector', probe=None, *, _small_url=None):
     if getattr(_local, 'depth', 0):
         yield {}
         return
     root = state_dir()
+    probe = probe or _transport_probe or health
+    if _small_url and not small_allowed(_small_url, root):
+        raise PermissionError('Small request URL is not registered')
     warned = None
     while True:
-        deadline = float(os.environ.get('FG_NET_GUARD_DEADLINE', '0'))
-        if deadline and time.time() >= deadline:
-            raise TimeoutError('Overnight network deadline reached')
+        check_deadline()
         lock = (root / 'outbound.lock').open('a+')
-        fcntl.flock(lock, fcntl.LOCK_EX)
         try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            time.sleep(0.5)
+            continue
+        try:
+            check_deadline()
             state = load_state(root)
             metrics = probe()
-            reason = 'manually paused' if state.get('paused') else unavailable(metrics)
+            reason = 'manually paused' if state.get('paused') else unavailable(metrics, include_load=not _small_url)
             wait = max(0, state.get('cooldown_until', 0) - time.time())
+            if _small_url and metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
+                pacing = max(0, state.get('small_started_at', 0) + 60 - time.time())
+                if pacing > wait:
+                    wait = pacing
+                    reason = reason or 'bounded source pacing'
         except BaseException:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
@@ -117,9 +164,14 @@ def request(label='collector', probe=health):
             continue
         spacing = 1.0 - (time.time() - state.get('finished_at', 0))
         if spacing > 0:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            lock.close()
             time.sleep(spacing)
+            continue
         state.update(holder={'pid': os.getpid(), 'label': label, 'started_at': time.time()},
                      last_health=metrics, waiting_reason=None)
+        if _small_url:
+            state['small_started_at'] = time.time()
         save_state(root, state)
         break
     ticket = {}
@@ -156,31 +208,75 @@ def guard_fetcher(fetcher_class):
 
     def get(self, url, *args, **kwargs):
         kwargs['retries'] = 1
+        try:
+            from bounded_http import ensure_attestation, require_fresh_attestation
+        except ImportError:
+            ensure_attestation = require_fresh_attestation = None
+        if ensure_attestation:
+            ensure_attestation()
         with request('source-fetch') as ticket:
+            if require_fresh_attestation:
+                require_fresh_attestation()
             body = original(self, url, *args, **kwargs)
             ticket['bytes'] = len(body)
             return body
     get._field_guide_network_guarded = True
+    get._fg_unwrapped = original
     fetcher_class.get = get
 
 
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['status', 'pause', 'resume', 'run'])
+    parser.add_argument('action', choices=['status', 'pause', 'resume', 'run', 'allow-small'])
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.action == 'allow-small':
+        from urllib.parse import urlsplit
+        root = state_dir()
+        with (root / 'outbound.lock').open('a+') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            path = root / 'allowed-small.json'
+            urls = set(json.loads(path.read_text()).get('urls', [])) if path.exists() else set()
+            for url in args.command:
+                parsed = urlsplit(url)
+                if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+                    parser.error('small sources require an exact public HTTPS URL without credentials')
+                urls.add(url)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_text(json.dumps({'urls': sorted(urls)}, indent=2) + '\n')
+            os.replace(temporary, path)
+        print(json.dumps({'registered_small_sources': len(urls)}))
+        return
     if args.action == 'run':
         command = args.command[1:] if args.command[:1] == ['--'] else args.command
         if not command:
             parser.error('run requires a command')
         with request('command'):
-            result = subprocess.run(command, text=True, capture_output=True)
-            sys.stdout.write(result.stdout)
-            sys.stderr.write(result.stderr)
-            if result.returncode and transport_failure(RuntimeError(result.stderr)):
-                raise ConnectionError(result.stderr[-400:])
-        raise SystemExit(result.returncode)
+            process = subprocess.Popen(command, text=True, stdout=subprocess.PIPE,
+                                       stderr=subprocess.PIPE, start_new_session=True, env=command_environment())
+            previous = {}
+            def cancelled(signum, frame):
+                raise SystemExit(128 + signum)
+            for signum in (signal.SIGINT, signal.SIGTERM):
+                previous[signum] = signal.signal(signum, cancelled)
+            try:
+                stdout, stderr = process.communicate(timeout=float(os.environ.get('FG_NET_GUARD_COMMAND_TIMEOUT', '180')))
+                sys.stdout.write(stdout)
+                sys.stderr.write(stderr)
+                if process.returncode and transport_failure(RuntimeError(stderr)):
+                    raise ConnectionError(stderr[-400:])
+            finally:
+                if process.poll() is None:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait()
+                for signum, handler in previous.items():
+                    signal.signal(signum, handler)
+        raise SystemExit(process.returncode)
     root = state_dir()
     with (root / 'outbound.lock').open('a+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

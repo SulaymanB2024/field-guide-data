@@ -82,10 +82,36 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(guard.unavailable({**healthy(), 'headroom': 10}))
         self.assertTrue(guard.unavailable({**healthy(), 'load_1m': 100}))
         self.assertTrue(guard.unavailable({**healthy(), 'rss_bytes': 2**30}))
+        self.assertTrue(guard.unavailable({**healthy(), 'rss_bytes': None}))
+        self.assertTrue(guard.unavailable({**healthy(), 'headroom': None}))
         with patch.dict(os.environ, {'FG_NET_GUARD_DEADLINE': '1'}):
             with self.assertRaises(TimeoutError):
                 with guard.request('too-late', probe=healthy):
                     self.fail('deadline allowed outbound work')
+
+    def test_only_registered_bounded_sources_can_enter_under_high_load(self):
+        url='https://source.example/printed-api'
+        with self.assertRaises(PermissionError):
+            with guard.request('not-registered',probe=healthy,_small_url=url):
+                self.fail('unregistered source entered')
+        Path(self.temp.name,'allowed-small.json').write_text(json.dumps({'urls':[url]}))
+        with guard.request('bounded-source',probe=lambda:{**healthy(),'load_1m':100},_small_url=url):
+            self.assertTrue(guard.load_state(Path(self.temp.name))['small_started_at'])
+        self.assertTrue(guard.unavailable({**healthy(),'load_1m':100}))
+
+    def test_small_pacing_releases_the_cross_process_lease(self):
+        root=Path(self.temp.name)
+        url='https://source.example/printed-api'
+        (root/'allowed-small.json').write_text(json.dumps({'urls':[url]}))
+        guard.save_state(root,{'small_started_at':time.time()})
+        def pacing_pause(seconds):
+            import fcntl
+            with (root/'outbound.lock').open('a+') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            raise TimeoutError('test stops after proving lease released')
+        with patch.object(guard.time,'sleep',pacing_pause),self.assertRaises(TimeoutError):
+            with guard.request('bounded-source',probe=lambda:{**healthy(),'load_1m':100},_small_url=url):
+                self.fail('second small request entered before global cadence')
 
 
 if __name__ == '__main__':

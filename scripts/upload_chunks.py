@@ -7,12 +7,12 @@ import os
 from pathlib import Path
 import subprocess
 import time
-from network_guard import request
+from network_guard import request, command_environment
 
 
 def gh(*args):
     with request('github-transfer'):
-        result = subprocess.run(['gh', *args], text=True, capture_output=True, timeout=180)
+        result = subprocess.run(['gh', *args], text=True, capture_output=True, timeout=180, env=command_environment())
         if result.returncode:
             raise RuntimeError(result.stderr.strip()[-1400:])
     return result.stdout
