@@ -3,8 +3,12 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+import sqlite3
+import io
+import os
+from unittest.mock import patch
 
-from scraper_feed import Desk, Tail, Worker, clean, render
+from scraper_feed import Desk, Tail, Worker, clean, render, columns, Event, present
 
 
 def message(text, phase='commentary'):
@@ -46,23 +50,23 @@ class FeedTests(unittest.TestCase):
         self.assertNotIn('abc', value)
 
     def test_confirmed_and_pending_are_separate_and_resize(self):
-        desk = Desk({}, '/nonexistent')
+        desk = Desk({'include_claude':False}, '/nonexistent')
         desk.run = {'baseline': {'registry': 100, 'numeric_rent': 20}, 'published_1530': {'priced_properties': 30}, 'pending_1630': {'priced': 45}}
         self.assertEqual(desk.metrics(), (100, 30, 45, 20))
         for width in (28, 48, 110, 160):
             view, _ = render(desk, width, 42)
             self.assertEqual(len(view.splitlines()), 42)
-            self.assertTrue(all(len(line) <= width for line in view.splitlines()))
+            self.assertTrue(all(columns(line) <= width for line in view.splitlines()))
         view, _ = render(desk, 110, 42)
-        self.assertIn('30 / 100', view)
-        self.assertIn('Pending publication: 45', view)
+        self.assertIn('30/100', view)
+        self.assertIn('45 pending', view)
 
     def test_missing_index_is_visible(self):
         desk = Desk({}, '/nonexistent')
         desk.poll()
         self.assertIn('unavailable', desk.warning)
 
-    def test_numbered_details_match_page_and_order_does_not_jump(self):
+    def test_selection_stays_attached_to_worker_when_activity_changes(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'empty.jsonl'
             path.write_text('')
@@ -75,11 +79,76 @@ class FeedTests(unittest.TestCase):
             before = [w.id for w in desk.ordered_workers()]
             desk.workers['9'].last = time.time()+10
             self.assertEqual(before, [w.id for w in desk.ordered_workers()])
-            render(desk, 110, 44, page=1)
+            render(desk, 110, 44, selected='7')
             visible = [w.id for w in desk.visible_workers]
-            self.assertEqual(visible, ['7', '8', '9'])
-            view, _ = render(desk, 110, 44, page=1, detail=visible[0])
+            self.assertIn('7', visible)
+            view, _ = render(desk, 110, 44, detail='7',selected='7')
             self.assertIn('Full update for worker 7', view)
+
+    def test_all_scope_discovers_unrelated_team_and_new_child(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/'worker.jsonl';path.write_text('')
+            db = sqlite3.connect(Path(folder)/'state_5.sqlite')
+            db.executescript('CREATE TABLE threads(id TEXT,title TEXT,name TEXT,agent_nickname TEXT,agent_path TEXT,rollout_path TEXT,updated_at REAL,archived INT);CREATE TABLE thread_spawn_edges(parent_thread_id TEXT,child_thread_id TEXT);')
+            for key,name,lane in [('root','Collection',''),('other','Search team',''),('child','', '/root/search')]:
+                db.execute('INSERT INTO threads VALUES(?,?,?,?,?,?,?,0)',(key,name,name,None,lane,str(path),time.time()))
+            db.execute('INSERT INTO thread_spawn_edges VALUES(?,?)',('other','child'));db.commit()
+            desk = Desk({'roots':{'root':'Collection'},'include_claude':False},os.path.relpath(folder))
+            desk.discover()
+            self.assertEqual(set(desk.workers),{'root','other','child'})
+            self.assertEqual(desk.workers['child'].parent,'other')
+            db.execute('INSERT INTO threads VALUES(?,?,?,?,?,?,?,0)',('later','','',None,'/root/late',str(path),time.time()));db.commit()
+            desk.discover();self.assertIn('later',desk.workers)
+            db.close()
+
+    def test_paused_stream_holds_position_and_counts_new_updates(self):
+        desk=Desk({},'/nonexistent')
+        w=Worker({'id':'test','agent_path':'','rollout_path':'/nonexistent'},'Writer')
+        desk.workers[w.id]=w
+        w.record('Initial public progress',100)
+        before,_=render(desk,120,28,anchor=150,paused=True)
+        w.record('New work has arrived',200)
+        after,_=render(desk,120,28,anchor=150,paused=True)
+        # The selected summary can advance; the frozen stream stays on the original event.
+        self.assertIn('1 NEW',after)
+        self.assertIn('Initial public progress',after)
+        stream='\n'.join(line.split('│',1)[-1] for line in after.splitlines() if '│' in line)
+        self.assertNotIn('New work has arrived',stream)
+        live,_=render(desk,120,28)
+        self.assertIn('New work has arrived',live)
+
+    def test_wide_unicode_stays_inside_terminal_and_roster_is_available(self):
+        desk=Desk({},'/nonexistent')
+        w=Worker({'id':'test','agent_path':'','rollout_path':'/nonexistent'},'研究 worker')
+        w.record('Research 研究 across campuses '+('界'*80),time.time());desk.workers[w.id]=w
+        for width in (28,48,110):
+            view,_=render(desk,width,40,roster=width<100)
+            self.assertTrue(all(columns(line)<=width for line in view.splitlines()))
+            self.assertIn('WORKERS',view)
+
+    def test_unchanged_frames_do_not_repaint_or_flash(self):
+        output=io.StringIO()
+        with patch('sys.stdout',output):
+            present('first\nsecond')
+            self.assertIn('\x1b[2J',output.getvalue())
+            output.seek(0);output.truncate()
+            present('first\nsecond','first\nsecond')
+            self.assertEqual(output.getvalue(),'')
+            present('first\nchanged','first\nsecond')
+            self.assertEqual(output.getvalue(),'\x1b[2;1Hchanged\x1b[K')
+
+    def test_late_discovery_cannot_insert_into_frozen_history(self):
+        desk=Desk({},'/nonexistent')
+        w=Worker({'id':'first','agent_path':'','rollout_path':'/nonexistent'},'First')
+        w.record('Initial readable update',100);desk.workers[w.id]=w
+        anchor=frozenset(event.key for event in desk.events())
+        other=Worker({'id':'late','agent_path':'','rollout_path':'/nonexistent'},'Late')
+        other.record('Backfilled older update',90);desk.workers[other.id]=other
+        view,_=render(desk,120,30,paused=True,anchor=anchor,selected='first')
+        stream='\n'.join(line.split('│',1)[-1] for line in view.splitlines() if '│' in line)
+        self.assertIn('1 NEW',stream)
+        self.assertIn('Initial readable update',stream)
+        self.assertNotIn('Backfilled older update',stream)
 
 
 if __name__ == '__main__':

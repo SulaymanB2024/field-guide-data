@@ -1,25 +1,44 @@
-# Collection desk
+# Worker Feed
 
-Run `scraper-feed` in a terminal. The desk refreshes every two seconds without starting collectors, making source requests or changing their files.
+Run `scraper-feed` or double-click `Collection Desk.command`. It follows all recently active Codex teams, live Claude sessions and configured collection jobs, including workers outside the original scraper team. New teams and descendants are discovered automatically. The default Codex window is four hours; completed turns remain visible as idle until they age out. Claude registrations must match a live process, and explicitly idle sessions stay idle.
 
-The top shows confirmed published property-price coverage, a separate pending checkpoint and cloud capture counts. Worker rows show their most recent public progress message, the age of that message and recent tool activity. `RECENT` means a session wrote an activity event within three minutes; `QUIET` means it has not. `IDLE` means its turn ended. These describe observed session activity, not an estimated completion percentage.
+On a wide terminal, the worker roster sits beside a larger chronological progress stream. On a narrow terminal, the stream gets the full width; press `w` for the worker list. The overview shows the provider counts, recent/quiet/idle states, confirmed published data coverage and current cloud collection totals. Written progress drives the stream; routine tool calls update activity indicators without flooding it.
 
-Use `1`–`7` to open a worker's full update, Escape to return, `n` / `b` to page through workers, arrow keys to browse update history, `p` to pause, `r` to return to the newest updates and `q` to exit. Worker positions stay stable while they work. `scraper-feed --stream` prints full progress messages as an append-only feed. `scraper-feed --once` prints one snapshot. `NO_COLOR=1` disables color.
+| Key | Action |
+|---|---|
+| `j` / `k`, arrows | Select a worker; arrows scroll text inside details |
+| Enter | Open or close the selected worker's full update and history |
+| Escape | Return to the stream |
+| Tab | Cycle All, Collection, Search, Sites and Other |
+| Space or `p` | Freeze reading while new updates continue to arrive |
+| Page Up / Page Down | Browse stream history |
+| `g` | Return to following live |
+| `w` | Switch roster/stream on narrow terminals |
+| `q` | Close only the viewer |
 
-Configuration lives at `~/.config/scraper-feed/config.json`:
+Paused/history views hold a snapshot of admitted updates. New updates, including older context from a newly discovered worker, count as unread and do not move the text being read. `scraper-feed --stream` appends full messages; late historical context is marked `PRIOR UPDATE`. `--once` prints one view, and `--scope collection` returns to the original configured collection team. `NO_COLOR=1` disables color.
+
+The viewer refreshes once per second and discovers teams every ten seconds. Only changed terminal rows are repainted. Source updates reload the viewer automatically without touching workers. It reads session metadata, selected public assistant messages and collector status files. Reasoning, prompts, internal agent messages, tool arguments and results stay out of the stream. It does not start jobs or make source/API requests.
+
+Configuration is local at `~/.config/scraper-feed/config.json`. `roots` now also supplies readable labels; automatic all-team discovery needs no new session IDs:
 
 ```json
 {
+  "scope": "all",
+  "recent_hours": 4,
+  "include_claude": true,
   "roots": {"SESSION_ID_PREFIX": "Collection lead"},
+  "labels": {"task_path_suffix": "Readable worker name"},
   "run_file": "/path/to/coverage/RUN.json",
-  "cloud_file": "/path/to/cloud-window-state.json"
+  "cloud_file": "/path/to/cloud-window-state.json",
+  "transit_file": "/path/to/capmetro-rt/status.json"
 }
 ```
 
-The feed discovers descendants of each configured session every 15 seconds. It reads the local session index in SQLite read-only mode and incrementally tails only the selected sessions. Analysis, internal agent messages, tool arguments and tool results are excluded. Terminal controls and common credential forms are stripped from public messages. No external model, API or background automation is needed. Quit closes only the viewer.
+`RECENT` means an activity was observed within three minutes; `QUIET` means no activity was observed in that interval. `IDLE` means the turn ended or the registered session/job explicitly reports idle/stopped. A live application process alone does not mean a task is running. Collector totals and published checkpoints come from their existing status records.
 
-Install by linking `scripts/scraper_feed.py` to `~/.local/bin/scraper-feed` and making the script executable. Python 3.10+ and a Unix terminal are required. Custom installations can use `--config` and `--state-dir`.
+Install by linking executable `scripts/scraper_feed.py` to `~/.local/bin/scraper-feed`. Python 3.10+ and a Unix terminal are required. `--config` and `--state-dir` support other local installations.
 
 ## November 30, 2026
 
-Installed `scraper-feed` on the Mac and connected the three active collection leads and their descendants. Shipped worker details, stable ordering, update history, coverage checkpoints and collector freshness. Six focused checks and live terminal interaction/resize checks passed; the 390 px and 1440 px terminal previews were reviewed. [Source](https://github.com/SulaymanB2024/field-guide-data/blob/main/scripts/scraper_feed.py). Next: the viewer follows new descendants automatically; change the local root configuration when a new collection team starts.
+Expanded the installed viewer from three collection roots to all recent Codex teams, live Claude registrations and two collection jobs. Shipped the roster/stream layout, topic filters, full worker details, stable history with unread counts, and partial terminal repainting. Seventeen focused checks plus live terminal interaction/resize and 390/1440 visual reviews passed. [Source](https://github.com/SulaymanB2024/field-guide-data/blob/main/scripts/scraper_feed.py). The feed runs locally; no worker coordination or collection schedule changed.
