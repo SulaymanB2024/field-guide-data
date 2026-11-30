@@ -11,6 +11,12 @@ from urllib.parse import urlsplit, urlunsplit
 CAMPUSES = ['utaustin', 'collegestation', 'lubbock', 'sanmarcos', 'denton',
             'orlando', 'westlafayette', 'storrs', 'urbanachampaign', 'westwood']
 NON_DATA = re.compile(r'(?:^|/)(?:contact_us_form|apply|application|login|log-in|sign-in|signin|account|register|resident-portal)(?:/|$)', re.I)
+# The older Storrs seed names a New Milford nursery. The apartment operator's
+# published address is 120 North Frontage Road, Mansfield Center, Connecticut.
+SOURCE_URL_CORRECTIONS = {
+    ('storrs', 'meadowbrook-gardens', 'https://www.meadowbrookgardens.com/'):
+        'https://www.meadowbrookapt.com/',
+}
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -23,6 +29,7 @@ def main():
     def add(url, campus, pid):
         if not isinstance(url, str):
             return
+        url = SOURCE_URL_CORRECTIONS.get((campus, str(pid), url.strip()), url)
         try:
             parsed = urlsplit(url.strip())
         except ValueError:

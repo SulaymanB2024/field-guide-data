@@ -16,7 +16,9 @@ Timestamps in API output are Unix milliseconds UTC. The scheduled handler record
 
 The pinned sources include UT Austin and Texas A&M official housing rates and policies, Texas A&M AggieSearch, AppFolio listing feeds and selected exact units, and university library-hour feeds. The approved bulk registry is generated from existing property identifiers and official source links. Enrollment makes a source eligible for collection. Its own check result shows whether the source responded and usable bytes were kept.
 
-Enrolled American Campus Communities floor-plan lists for The Block, Callaway House, Callaway Villas, Campus Edge on Pierce, and Plaza on University take priority over bulk housing URLs when due. Each list carries the publisher's term and floor-plan attributes, including quoted ranges where supplied. These sources require a complete JSON response with the matching list ID and are kept in authenticated storage. The collector downloads the whole list every six hours by default so it can validate the native structure, and stores each distinct body only once.
+The prepared update prioritizes American Campus Communities floor-plan lists for The Block, Callaway House, Callaway Villas, Campus Edge on Pierce, and Plaza on University over bulk housing URLs when due. Each list carries the publisher's term and floor-plan attributes, including quoted ranges where supplied. These sources require a complete JSON response with the matching list ID and are kept in authenticated storage. The update checks the whole list every six hours by default so it can validate the native structure, and stores each distinct body only once.
+
+The old Meadowbrook Gardens source pointed to a nursery in New Milford, Connecticut. It was paused in production on November 30. The prepared registry and seed generator use the apartment operator at `www.meadowbrookapt.com`, 120 North Frontage Road, Mansfield Center. The replacement becomes eligible after the registry update is deployed and enrolled.
 
 ## Operate the queue
 
