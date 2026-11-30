@@ -40,7 +40,7 @@ class ServiceContractTests(unittest.TestCase):
         self.assertEqual(definition['KeepAlive'], {'SuccessfulExit': False})
         self.assertTrue(definition['RunAtLoad'])
         args = definition['ProgramArguments']
-        self.assertEqual(args[-5:], ['serve', '--max-requests', '500', '--max-bytes', '67108864'])
+        self.assertEqual(args[-5:], ['serve', '--max-requests', '0', '--max-bytes', '0'])
         self.assertNotIn('cloud_window.py', ' '.join(args))
 
     def test_existing_different_service_is_preserved(self):

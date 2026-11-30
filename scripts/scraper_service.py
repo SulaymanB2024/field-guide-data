@@ -45,7 +45,7 @@ def launch_status(label):
 def service_definition(label):
     if label == WORKER_LABEL:
         args = [str(PYTHON), '-B', str(WORKER), 'serve',
-                '--max-requests', '500', '--max-bytes', '67108864']
+                '--max-requests', '0', '--max-bytes', '0']
     elif label == WEB_LABEL:
         args = [str(PYTHON), '-B', str(WEB), '--port', '8395']
     else:
@@ -69,7 +69,9 @@ def install(label):
     path = AGENTS / (label + '.plist')
     if path.exists():
         current = plistlib.loads(path.read_bytes())
-        if current.get('Label') != label or current.get('ProgramArguments') != expected['ProgramArguments']:
+        legacy=list(expected['ProgramArguments'])
+        if label==WORKER_LABEL:legacy[-3],legacy[-1]='500','67108864'
+        if current.get('Label') != label or current.get('ProgramArguments') not in (expected['ProgramArguments'],legacy):
             raise RuntimeError('Existing service has different ownership or arguments')
     temporary = path.with_suffix('.plist.tmp')
     temporary.write_bytes(plistlib.dumps(expected))

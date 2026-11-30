@@ -22,7 +22,7 @@ Use `/Users/sulaymanbowles/Projects/CodexWork/field-guide-data-collection-202611
 
 Dashboard actions use an owner-written, fixed-argument manifest at `~/.local/share/scraper-feed/actions.json`. They never accept a shell command. UI mutations require the existing same-origin/CSRF check. `install-web` restores the separate dashboard service after a verified port handover.
 
-The standing worker uses the existing protected bootstrap, shared outbound admission and source holds. Current ceilings are 500 reserved attempts and 64 MiB per UTC day. Quota exhaustion waits for rollover; model turns do not replenish quota. A persistent source pause prevents new intake. Captures and indexed originals are retained. Source refusal/challenge and certificate review do not become automatic retries or new routes.
+The standing worker uses the existing protected bootstrap, shared outbound admission and source holds. At the user's November 30 request, local daily attempt and download caps are disabled (`--max-requests 0 --max-bytes 0`). Usage counters remain cumulative; no quota counters were reset. Explicit positive quotas remain available for bounded runs. Transport verification happens before claiming or reserving a source job. A persistent source pause prevents new intake. Captures and indexed originals are retained. Source refusal/challenge and certificate review do not become automatic retries or new routes.
 
 Wayback work uses queued archive URLs and retained originals when useful. Archive time, retrieval time and current capture time stay separate. The index does not turn historical prices into current offers. An archive refusal remains a hold.
 
