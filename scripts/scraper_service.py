@@ -57,6 +57,7 @@ def service_definition(label):
             'EnvironmentVariables': {'PATH': '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin',
                                      'PYTHONUNBUFFERED': '1', 'PYTHONDONTWRITEBYTECODE': '1',
                                      'FG_NET_GUARD_STATE': str(PROJECT / 'network-guard'),
+                                     'FG_NET_GUARD_SPACING': '0.15',
                                      'FG_NET_GUARD_DEADLINE': '0'},
             'StandardOutPath': str(STATE / (label + '.stdout.log')),
             'StandardErrorPath': str(STATE / (label + '.stderr.log'))}

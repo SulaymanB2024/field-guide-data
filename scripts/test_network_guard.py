@@ -25,6 +25,10 @@ def contender(directory, events, crash=False):
 
 
 class GuardTests(unittest.TestCase):
+    def test_fast_dispatch_override_keeps_default_and_a_positive_spacing(self):
+        with patch.dict(os.environ,{'FG_NET_GUARD_SPACING':'0.15'}):self.assertEqual(guard.request_spacing(),0.15)
+        with patch.dict(os.environ,{'FG_NET_GUARD_SPACING':'-1'}):self.assertEqual(guard.request_spacing(),0.1)
+        with patch.dict(os.environ,{'FG_NET_GUARD_SPACING':'invalid'}):self.assertEqual(guard.request_spacing(),1.0)
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.env = patch.dict(os.environ, {'FG_NET_GUARD_STATE': self.temp.name, 'FG_NET_GUARD_DEADLINE': '0'})

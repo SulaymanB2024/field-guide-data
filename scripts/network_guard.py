@@ -163,6 +163,11 @@ def check_deadline():
         raise TimeoutError('Overnight network deadline reached')
 
 
+def request_spacing():
+    try:return max(0.1,min(1.0,float(os.environ.get('FG_NET_GUARD_SPACING','1'))))
+    except ValueError:return 1.0
+
+
 @contextmanager
 def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=None):
     if _transfer_bytes is not None and (type(_transfer_bytes) is not int or not 0 <= _transfer_bytes <= 8 * 1024 * 1024):
@@ -229,7 +234,7 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
                 warned = reason
             time.sleep(min(15, wait) if wait > 0 else 15)
             continue
-        spacing = 1.0 - (time.time() - state.get('finished_at', 0))
+        spacing = request_spacing() - (time.time() - state.get('finished_at', 0))
         if spacing > 0:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()

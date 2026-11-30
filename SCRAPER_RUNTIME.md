@@ -26,6 +26,10 @@ The standing worker uses the existing protected bootstrap, shared outbound admis
 
 Wayback work uses queued archive URLs and retained originals when useful. Archive time, retrieval time and current capture time stay separate. The index does not turn historical prices into current offers. An archive refusal remains a hold.
 
-The earlier Cloudflare manual window is separate: its original deadline is 18:16:23 UTC on November 30, 2026, with the original 180-tick/byte/request ceilings. It stops at its deadline or budget and is never restarted or extended by these services. The authorized Cloudflare cron remains separate. The standing queue service does not call `cloud_window.py` or create another manual tick window.
+Queue admission records the student question, expected fields, source role and provenance. First-party offers, fees, tuition, course and deadline sources take priority; unknown links wait for scope review, while corporate navigation, duplicate tracking links and gallery viewers stay outside the active queue. Every campus uses the same ranking. Official sibling-domain links, XML sitemap locations and observed JSON URLs can extend the queue within source scope. Structured text and available PDF text join the searchable original-document index. These are research targets, not verified facts.
+
+The worker rotates across eligible hosts with a two-second source cooldown and a 0.15-second shared dispatch gap, replacing the former one-second gap. Protected outbound requests remain serialized; transport health, backoff and source holds still apply. No local daily attempt or byte cap limits the standing worker.
+
+The earlier Cloudflare manual window stopped at its byte budget on November 30, 2026 and is never restarted or extended by these services. The authorized Cloudflare cron remains separate. The standing queue service does not call `cloud_window.py` or create another manual tick window.
 
 Lifecycle acceptance: verify both service PIDs have launchd as parent, progress advances without a model turn, Pause persists then Resume advances work, one exclusive worker lease remains, search returns an indexed original with provenance, and the dashboard works at 390/1440 pixels. Model sessions can end once these checks pass; the services continue.
