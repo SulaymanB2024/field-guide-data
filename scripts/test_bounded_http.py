@@ -44,6 +44,16 @@ def message(body, headers=b'', status=b'200 OK'):
 
 
 class ResponseTests(unittest.TestCase):
+    def test_public_modal_header_validation(self):
+        expected = {'X-Requested-With': 'XMLHttpRequest', 'Referer': URL + '?plan=12'}
+        self.assertEqual(b.validate_source_headers(URL, expected), expected)
+        for headers in ({'Authorization': 'x'}, {'Cookie': 'x'}, {'Referer': 'https://other.example/a'},
+                        {'Referer': 'https://a:b@source.example/'}, {'Referer': 'http://source.example/'},
+                        {'X-Requested-With': 'other'}, {'Referer': URL + '\r\nx-test: x'},
+                        {'Referer': URL, 'referer': URL}):
+            with self.subTest(headers=headers), self.assertRaises(ValueError):
+                b.validate_source_headers(URL, headers)
+
     def test_public_script_and_plain_text_retained_without_execution(self):
         body = b'window.promo = {"offer": "one month free"}; throw new Error("do not execute");'
         for kind in (b'text/plain', b'text/javascript', b'application/javascript', b'application/x-javascript'):
@@ -148,13 +158,16 @@ class ResponseTests(unittest.TestCase):
             server = threading.Thread(target=serve, daemon=True)
             server.start()
             with patch.object(b, 'PROXY', listener.getsockname()), patch.object(b.ssl, 'create_default_context', return_value=client_tls):
-                result = b._transaction(URL, 'GET', b.LIMIT)
+                result = b._transaction(URL, 'GET', b.LIMIT, headers={
+                    'X-Requested-With': 'XMLHttpRequest', 'Referer': 'https://source.example/source-page'})
             server.join(2)
             self.assertEqual(result.body, b'{}')
             self.assertTrue(result.complete)
             self.assertIn(b'CONNECT source.example:443', requests[0])
             self.assertIn(b'GET /public HTTP/1.1', requests[1])
             self.assertIn(b'Host: source.example', requests[1])
+            self.assertIn(b'X-Requested-With: XMLHttpRequest', requests[1])
+            self.assertIn(b'Referer: https://source.example/source-page', requests[1])
 
     def test_stalled_connect_is_cancelled_and_closed(self):
         with socket.socket() as listener:

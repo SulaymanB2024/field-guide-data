@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -117,7 +118,11 @@ def check_deadline():
 
 
 @contextmanager
-def request(label='collector', probe=None, *, _small_url=None):
+def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=None):
+    if _transfer_bytes is not None and (type(_transfer_bytes) is not int or not 0 <= _transfer_bytes <= 8 * 1024 * 1024):
+        raise ValueError('bounded transfer requires a known size of at most 8 MiB')
+    if _small_url and _transfer_bytes is not None:
+        raise ValueError('choose a source capture or a bounded transfer')
     if getattr(_local, 'depth', 0):
         yield {}
         return
@@ -139,13 +144,21 @@ def request(label='collector', probe=None, *, _small_url=None):
             check_deadline()
             state = load_state(root)
             metrics = probe()
-            reason = 'manually paused' if state.get('paused') else unavailable(metrics, include_load=not _small_url)
+            bounded = bool(_small_url) or _transfer_bytes is not None
+            reason = 'manually paused' if state.get('paused') else unavailable(metrics, include_load=not bounded)
+            if _transfer_bytes is not None and state.get('transfer_paused'):
+                reason = 'bounded transfers suspended: ' + state.get('transfer_pause_reason', '')
             wait = max(0, state.get('cooldown_until', 0) - time.time())
-            if _small_url and metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
+            if bounded and metrics['load_1m'] > float(os.environ.get('FG_NET_GUARD_MAX_LOAD', '16')):
                 pacing = max(0, state.get('small_started_at', 0) + 60 - time.time())
                 if pacing > wait:
                     wait = pacing
                     reason = reason or 'bounded source pacing'
+            if _transfer_bytes:
+                pacing = max(0, state.get('transfer_started_at', 0) + 120 - time.time())
+                if pacing > wait:
+                    wait = pacing
+                    reason = reason or 'reserved source collection minute'
         except BaseException:
             fcntl.flock(lock, fcntl.LOCK_UN)
             lock.close()
@@ -170,11 +183,13 @@ def request(label='collector', probe=None, *, _small_url=None):
             continue
         state.update(holder={'pid': os.getpid(), 'label': label, 'started_at': time.time()},
                      last_health=metrics, waiting_reason=None)
-        if _small_url:
+        if bounded:
             state['small_started_at'] = time.time()
+        if _transfer_bytes:
+            state['transfer_started_at'] = time.time()
         save_state(root, state)
         break
-    ticket = {}
+    ticket = {'bytes': _transfer_bytes or 0}
     _local.depth = 1
     error = None
     try:
@@ -185,6 +200,18 @@ def request(label='collector', probe=None, *, _small_url=None):
     finally:
         _local.depth = 0
         state = load_state(root)
+        if _transfer_bytes is not None:
+            try:
+                post = probe()
+                failure = unavailable(post, include_load=False)
+            except Exception as health_error:
+                post = {'ready': False, 'health_error': type(health_error).__name__}
+                failure = 'post-transfer health unavailable'
+            if error and (isinstance(error, (TimeoutError, subprocess.TimeoutExpired)) or re.search(r'\b408\b|timed out', str(error), re.I)):
+                failure = type(error).__name__ + ': ' + str(error)[:200]
+            if failure:
+                state.update(transfer_paused=True, transfer_pause_reason=failure)
+            state['transfer_last_health'] = post
         if error and transport_failure(error):
             state['transport_failures'] = state.get('transport_failures', 0) + 1
             if state['transport_failures'] >= 2:

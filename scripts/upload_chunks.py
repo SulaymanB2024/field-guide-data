@@ -4,15 +4,20 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
+from urllib.parse import quote
 from network_guard import request, command_environment
 
 
-def gh(*args):
-    with request('github-transfer'):
-        result = subprocess.run(['gh', *args], text=True, capture_output=True, timeout=180, env=command_environment())
+def gh(*args, bounded_bytes=None):
+    with request('private-release-transfer', _transfer_bytes=bounded_bytes):
+        environment = command_environment()
+        environment['GH_HOST'] = 'github.com'
+        result = subprocess.run(['gh', *args], text=True, capture_output=True,
+                                timeout=55 if bounded_bytes is not None else 180, env=environment)
         if result.returncode:
             raise RuntimeError(result.stderr.strip()[-1400:])
     return result.stdout
@@ -26,13 +31,23 @@ def main():
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--scratch', required=True, type=Path)
     parser.add_argument('--chunk-mib', type=int, default=32)
+    parser.add_argument('--bounded-transfer', action='store_true',
+                        help='private draft release only; <=8 MiB parts, one upload per two minutes')
     parser.add_argument('files', type=Path, nargs='+')
     args = parser.parse_args()
-    if not 8 <= args.chunk_mib <= 32:
-        parser.error('--chunk-mib must be between 8 and 32')
-    release = json.loads(gh('api', f'repos/{args.repo}/releases/{args.release_id}'))
+    if not 1 <= args.chunk_mib <= (8 if args.bounded_transfer else 32):
+        parser.error('--chunk-mib must be 1–8 in bounded mode, otherwise 1–32')
+    if not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+',args.repo):
+        parser.error('repository must be owner/name')
+    metadata = {'bounded_bytes': 0} if args.bounded_transfer else {}
+    repository = json.loads(gh('api', f'repos/{args.repo}', '--jq', '{private:.private,full_name:.full_name}', **metadata))
+    if repository.get('private') is not True or repository.get('full_name','').lower() != args.repo.lower():
+        parser.error('research archives require the exact private repository')
+    release = json.loads(gh('api', f'repos/{args.repo}/releases/{args.release_id}', **metadata))
     if not release['draft']:
         parser.error('upload to a draft first, then publish after verification')
+    if release.get('tag_name') != args.tag or release.get('id') != args.release_id:
+        parser.error('private release identity differs')
     assets = {item['name']: item for item in release['assets']}
     args.scratch.mkdir(parents=True, exist_ok=True)
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
@@ -59,13 +74,24 @@ def main():
                 if not valid:
                     part = args.scratch / name
                     part.write_bytes(body)
-                    for attempt in range(2):
+                    for attempt in range(1 if args.bounded_transfer else 2):
                         try:
-                            gh('release', 'upload', args.tag, str(part), '--repo', args.repo, '--clobber')
+                            if args.bounded_transfer:
+                                if previous:
+                                    raise RuntimeError('Existing asset differs; review it before replacement: '+name)
+                                endpoint = f'https://uploads.github.com/repos/{args.repo}/releases/{args.release_id}/assets?name={quote(name,safe="")}'
+                                uploaded = json.loads(gh('api', endpoint, '--method', 'POST',
+                                    '-H', 'Content-Type: application/octet-stream', '--input', str(part), bounded_bytes=len(body)))
+                                if (uploaded.get('state') != 'uploaded' or uploaded.get('size') != len(body)
+                                        or uploaded.get('digest') != 'sha256:' + digest):
+                                    raise RuntimeError('Uploaded asset digest or size differs: '+name)
+                                assets[name] = uploaded
+                            else:
+                                gh('release', 'upload', args.tag, str(part), '--repo', args.repo, '--clobber')
                             break
                         except (RuntimeError, subprocess.TimeoutExpired) as error:
                             print(json.dumps({'part': name, 'attempt': attempt + 1, 'error': str(error)}), flush=True)
-                            if attempt:
+                            if attempt or args.bounded_transfer:
                                 raise
                             time.sleep(15)
                     part.unlink()
@@ -80,7 +106,7 @@ def main():
         temporary = args.manifest.with_suffix('.tmp')
         temporary.write_text(json.dumps(manifest, indent=2) + '\n')
         os.replace(temporary, args.manifest)
-    remote = json.loads(gh('api', f'repos/{args.repo}/releases/{args.release_id}'))
+    remote = json.loads(gh('api', f'repos/{args.repo}/releases/{args.release_id}', **metadata))
     remote_assets = {item['name']: item for item in remote['assets']}
     for artifact in manifest['artifacts']:
         for part in artifact['parts']:

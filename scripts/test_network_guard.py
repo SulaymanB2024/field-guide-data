@@ -113,6 +113,40 @@ class GuardTests(unittest.TestCase):
             with guard.request('bounded-source',probe=lambda:{**healthy(),'load_1m':100},_small_url=url):
                 self.fail('second small request entered before global cadence')
 
+    def test_bounded_transfer_checks_size_and_post_health(self):
+        for size in (-1, 8 * 1024 * 1024 + 1, '8', True):
+            with self.subTest(size=size), self.assertRaises(ValueError):
+                with guard.request('transfer', probe=healthy, _transfer_bytes=size):
+                    self.fail('invalid transfer size accepted')
+        with guard.request('transfer', probe=lambda:{**healthy(),'load_1m':100}, _transfer_bytes=1024) as ticket:
+            self.assertEqual(ticket['bytes'], 1024)
+        state = guard.load_state(Path(self.temp.name))
+        self.assertEqual(state['captured_bytes'], 1024)
+        self.assertTrue(state['transfer_last_health']['ready'])
+
+    def test_transfer_suspends_if_post_health_lost_or_upload_times_out(self):
+        metrics = iter([healthy(), {**healthy(), 'ready': False}])
+        with guard.request('transfer', probe=lambda:next(metrics), _transfer_bytes=1):
+            pass
+        self.assertTrue(guard.load_state(Path(self.temp.name))['transfer_paused'])
+        guard.save_state(Path(self.temp.name), {})
+        with self.assertRaises(TimeoutError):
+            with guard.request('transfer', probe=healthy, _transfer_bytes=1):
+                raise TimeoutError('upload timed out')
+        self.assertTrue(guard.load_state(Path(self.temp.name))['transfer_paused'])
+
+    def test_transfer_reserves_a_source_minute_and_releases_lease(self):
+        root = Path(self.temp.name)
+        guard.save_state(root, {'transfer_started_at':time.time()})
+        def stop_after_pause(seconds):
+            import fcntl
+            with (root/'outbound.lock').open('a+') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            raise TimeoutError('verified no lease held while reserving source minute')
+        with patch.object(guard.time,'sleep',stop_after_pause), self.assertRaises(TimeoutError):
+            with guard.request('transfer',probe=healthy,_transfer_bytes=1):
+                self.fail('second transfer started inside source reservation')
+
 
 if __name__ == '__main__':
     unittest.main()

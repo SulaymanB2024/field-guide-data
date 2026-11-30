@@ -178,7 +178,38 @@ def _deadline():
     return time.monotonic() + remaining
 
 
-def _transaction(url, method, limit):
+def validate_source_headers(url, headers=None):
+    """Only normal public modal headers; no credentials or cross-origin referer."""
+    if headers is None:
+        return {}
+    if not isinstance(headers, dict):
+        raise ValueError('source headers must be a dictionary')
+    target = urlsplit(url)
+    canonical, seen = {}, set()
+    for key, value in headers.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ValueError('source header strings required')
+        name = key.lower()
+        if name in seen or name not in ('x-requested-with', 'referer'):
+            raise ValueError('only distinct X-Requested-With and Referer headers allowed')
+        seen.add(name)
+        if not value.isascii() or any(ord(c) < 32 or ord(c) == 127 for c in value):
+            raise ValueError('invalid source header characters')
+        if name == 'x-requested-with':
+            if value != 'XMLHttpRequest':
+                raise ValueError('exact public XMLHttpRequest header required')
+            canonical['X-Requested-With'] = value
+        else:
+            ref = urlsplit(value)
+            if (ref.scheme != 'https' or not ref.hostname or ref.username is not None
+                    or ref.password is not None or ref.fragment
+                    or (ref.hostname.lower(), ref.port or 443) != (target.hostname.lower(), target.port or 443)):
+                raise ValueError('same HTTPS origin Referer required')
+            canonical['Referer'] = value
+    return canonical
+
+
+def _transaction(url, method, limit, headers=None):
     parts = urlsplit(url)
     deadline = _deadline()
     address = (parts.hostname, parts.port or 443)
@@ -211,9 +242,11 @@ def _transaction(url, method, limit):
             target = parts.path or '/'
             if parts.query:
                 target += '?' + parts.query
-            connection.request(method, target, headers={'User-Agent': UA, 'Connection': 'close',
+            request_headers = {'User-Agent': UA, 'Connection': 'close',
                                'Accept': 'application/json,text/html,application/xhtml+xml',
-                               'Accept-Encoding': 'gzip, identity'})
+                               'Accept-Encoding': 'gzip, identity'}
+            request_headers.update(validate_source_headers(url, headers))
+            connection.request(method, target, headers=request_headers)
             with connection.getresponse() as response:
                 capture = _read_response(response, url, method, deadline, limit)
             if time.monotonic() >= deadline:
@@ -231,8 +264,8 @@ def _transaction(url, method, limit):
             timer.join()
 
 
-def _capture(url, method, limit, ticket):
-    capture = _transaction(url, method, limit)
+def _capture(url, method, limit, ticket, headers=None):
+    capture = _transaction(url, method, limit, headers=headers) if headers else _transaction(url, method, limit)
     ticket['bytes'] = len(capture.raw_wire)
     if capture.reason in ('timeout', 'transport_failure', 'incomplete_transfer'):
         raise _RetainedTransportFailure(capture)
@@ -301,7 +334,7 @@ def ensure_attestation():
             temp.replace(stamp)
 
 
-def fetch(url, method='GET'):
+def fetch(url, method='GET', *, headers=None):
     from network_guard import request
     import adaptive
     parts = urlsplit(url)
@@ -312,11 +345,12 @@ def fetch(url, method='GET'):
     if (parts.hostname.rstrip('.').endswith('ratemyprofessors.com') or
             adaptive.LOGIN_HOST.search(parts.hostname) or adaptive.LOGIN_PATH.search(parts.path)):
         raise PermissionError('restricted collection destination')
+    extra_headers = validate_source_headers(url, headers)
     ensure_attestation()
     try:
         with request('small-source', _small_url=url) as ticket:
             require_fresh_attestation()
-            capture = _capture(url, method, LIMIT, ticket)
+            capture = _capture(url, method, LIMIT, ticket, headers=extra_headers) if extra_headers else _capture(url, method, LIMIT, ticket)
     except _RetainedTransportFailure as exc:
         # The admission context counted the transport error and released the lease.
         return exc.capture
