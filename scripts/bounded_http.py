@@ -349,14 +349,21 @@ def fetch(url, method='GET', *, headers=None):
             adaptive.LOGIN_HOST.search(parts.hostname) or adaptive.LOGIN_PATH.search(parts.path)):
         raise PermissionError('restricted collection destination')
     extra_headers = validate_source_headers(url, headers)
-    ensure_attestation()
-    try:
-        with request('small-source', _small_url=url) as ticket:
-            require_fresh_attestation()
-            capture = _capture(url, method, LIMIT, ticket, headers=extra_headers) if extra_headers else _capture(url, method, LIMIT, ticket)
-    except _RetainedTransportFailure as exc:
-        # The admission context counted the transport error and released the lease.
-        return exc.capture
+    for admission in range(2):
+        ensure_attestation()
+        try:
+            with request('small-source', _small_url=url) as ticket:
+                require_fresh_attestation()
+                capture = _capture(url, method, LIMIT, ticket, headers=extra_headers) if extra_headers else _capture(url, method, LIMIT, ticket)
+            break
+        except AttestationUnavailable:
+            # A queued proof can expire before source admission. Refresh it once;
+            # no source request has happened and source refusals never enter here.
+            if admission:
+                raise
+        except _RetainedTransportFailure as exc:
+            # The admission context counted the transport error and released the lease.
+            return exc.capture
     if adaptive.CHALLENGE.search(capture.body[:200_000]):
         return replace(capture, reason='challenge')
     return capture

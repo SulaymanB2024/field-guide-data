@@ -95,6 +95,16 @@ def unavailable(metrics, *, include_load=True):
     return None
 
 
+def pre_source_attestation_failure(error):
+    if error is None:
+        return False
+    try:
+        from bounded_http import AttestationUnavailable
+    except ImportError:
+        return False
+    return isinstance(error, AttestationUnavailable)
+
+
 def transport_failure(error):
     pending, seen = [error], set()
     while pending:
@@ -201,6 +211,7 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
             lock.close()
             time.sleep(spacing)
             continue
+        previous_small_started_at = state.get('small_started_at', 0)
         state.update(holder={'pid': os.getpid(), 'label': label, 'started_at': time.time()},
                      last_health=metrics, waiting_reason=None)
         if data_paced:
@@ -220,6 +231,11 @@ def request(label='collector', probe=None, *, _small_url=None, _transfer_bytes=N
     finally:
         _local.depth = 0
         state = load_state(root)
+        # A stale proof rejected before HTTP did not consume this data slot.
+        # Keep actual source errors, zero-body successes and transfers paced.
+        if (data_paced and ticket.get('bytes', 0) == 0
+                and pre_source_attestation_failure(error)):
+            state['small_started_at'] = previous_small_started_at
         if attestation and error:
             state.update(attestation_cooldown_until=time.time()+60,
                          attestation_error=type(error).__name__+': '+str(error)[:180])

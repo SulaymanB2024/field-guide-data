@@ -179,6 +179,37 @@ class GuardTests(unittest.TestCase):
         self.assertGreater(state['attestation_cooldown_until'],time.time()+59)
         self.assertEqual(state.get('small_started_at',0),0)
 
+    def test_only_pre_source_stale_proof_releases_the_data_slot(self):
+        import ssl
+        import urllib.error
+        from bounded_http import AttestationUnavailable
+        root = Path(self.temp.name)
+        url = 'https://source.example/known-public-source'
+        (root / 'allowed-small.json').write_text(json.dumps({'urls': [url]}))
+        cases = [
+            (AttestationUnavailable('fixed-exit attestation is stale'), 100.),
+            (TimeoutError('source timed out'), 1000.),
+            (ssl.SSLCertVerificationError('source certificate failed'), 1000.),
+            (urllib.error.HTTPError(url, 403, 'Forbidden', None, None), 1000.),
+            (None, 1000.),
+        ]
+        for error, expected_start in cases:
+            with self.subTest(error=type(error).__name__):
+                guard.save_state(root, {'small_started_at': 100., 'finished_at': 100.,
+                                       'transport_failures': 0})
+                with patch.object(guard.time, 'time', return_value=1000.):
+                    try:
+                        with guard.request('small-source', _small_url=url,
+                                           probe=lambda: {**healthy(), 'load_1m': 32}):
+                            if error is not None:
+                                raise error
+                    except Exception as raised:
+                        self.assertIs(raised, error)
+                state = guard.load_state(root)
+                self.assertEqual(state['small_started_at'], expected_start)
+                self.assertEqual(state['attempts'], 1)
+                self.assertEqual(state.get('captured_bytes', 0), 0)
+
 
 if __name__ == '__main__':
     unittest.main()

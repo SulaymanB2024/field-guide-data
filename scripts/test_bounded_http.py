@@ -290,10 +290,42 @@ class AdmissionTests(unittest.TestCase):
             os.utime(self.ok, (1, 1))
             yield {}
 
-        with patch.object(sys.modules['network_guard'], 'request', wait_until_stale), patch.object(b, '_transaction') as transport:
+        with patch.object(sys.modules['network_guard'], 'request', wait_until_stale), \
+                patch.object(b, 'ensure_attestation', side_effect=self.fresh) as proof, \
+                patch.object(b, '_transaction') as transport:
             with self.assertRaises(b.AttestationUnavailable):
                 b.fetch(URL)
+            self.assertEqual(proof.call_count, 2)
             transport.assert_not_called()
+
+    def test_queued_proof_expiry_renews_once_before_one_source_request(self):
+        self.fresh()
+        first = True
+
+        @contextmanager
+        def queued(label, _small_url):
+            nonlocal first
+            self.calls.append(_small_url)
+            if _small_url == URL and first:
+                first = False
+                os.utime(self.ok, (1, 1))
+            yield {}
+
+        with patch.object(sys.modules['network_guard'], 'request', queued), \
+                patch.object(b, '_transaction', side_effect=[self.proof(), parse(message(b'{}'))]) as transport:
+            capture = b.fetch(URL)
+        self.assertTrue(capture.complete)
+        self.assertEqual(self.calls, [URL, b.ATTEST_URL, URL])
+        self.assertEqual([call.args[0] for call in transport.call_args_list], [b.ATTEST_URL, URL])
+
+    def test_http_refusal_is_not_retried_by_proof_recovery(self):
+        self.fresh()
+        refusal = parse(message(b'Forbidden', status=b'403 Forbidden'))
+        with patch.object(b, '_transaction', return_value=refusal) as transport:
+            capture = b.fetch(URL)
+        self.assertEqual(capture.status, 403)
+        self.assertEqual(self.calls, [URL])
+        self.assertEqual(transport.call_count, 1)
 
     def test_refusals_and_challenge(self):
         for url, method in [(URL, 'POST'), ('http://x.test', 'GET'), ('https://x.test/login', 'GET'),
