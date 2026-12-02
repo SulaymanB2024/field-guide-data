@@ -323,7 +323,8 @@ def extraction(d, row, raw):
     adapter = d.execute('SELECT * FROM adapters WHERE url_prefix=? ORDER BY created_at DESC,rowid DESC LIMIT 1',
                         (row['url'],)).fetchone()
     if adapter:
-        name, version = 'published-table', adapter['id']
+        name = 'published-table'
+        version = adapter['id'] + ':' + digest(marshal.dumps(table_rows.__code__))[:20]
         parse = lambda: table_rows(raw, adapter['selector'], json.loads(adapter['headers']))
     elif ipeds_cost_url(original_url(row['url'])):
         name = 'ipeds-cost'
