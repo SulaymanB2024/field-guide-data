@@ -114,7 +114,7 @@ class Dashboard:
         if not self.action_lock.acquire(False):raise RuntimeError('A controller action is already running')
         def execute():
             try:
-                result=subprocess.run(argv,cwd=spec.get('cwd') or None,capture_output=True,text=True,timeout=min(30,max(1,spec.get('timeout',20))))
+                result=subprocess.run(argv,cwd=spec.get('cwd') or None,capture_output=True,text=True,timeout=min(75,max(1,spec.get('timeout',20))))
                 report={'id':key,'state':'completed' if result.returncode==0 else 'failed','exit_code':result.returncode,'at':time.time()}
             except Exception as error:report={'id':key,'state':'failed','error':type(error).__name__,'at':time.time()}
             with self.lock:self.last_action=report
