@@ -17,6 +17,13 @@ from scraper_feed import Desk, DEFAULT_CONFIG, HOME, clean, load_json,stamp,runn
 ACTION_IDS={'start','stop','qa','requeue','agents-pause','agents-resume'}
 
 
+def runtime_health(runtime, now=None):
+    now=time.time() if now is None else now
+    alive=runtime.get('running') is True and runner_matches(runtime.get('pid'),'autonomous_worker.py')
+    fresh=now-stamp(runtime.get('updated_at'))<30
+    return {'process_alive':alive,'process_live':alive and fresh,'status_fresh':fresh}
+
+
 def pipeline_panel(data, now=None):
     now=time.time() if now is None else now
     fresh=now-stamp(data.get('updated_at'))<30
@@ -86,8 +93,7 @@ class Dashboard:
                     if pipeline:panels.insert(0,pipeline_panel(pipeline))
                     self.agents_enabled=pipeline.get('agents_enabled',True)
                     workers=[{'id':w.id,'name':w.name,'state':w.state(time.time()),'source':w.source,'group':w.group,'update':w.update} for w in self.desk.ordered_workers()]
-                    live=runtime.get('running') is True and runner_matches(runtime.get('pid'),'autonomous_worker.py') and time.time()-stamp(runtime.get('updated_at'))<30
-                    self.current={'updated_at':time.time(),'workers':workers,'events':events,'panels':panels,'usage':control.get('usage',{}),'runtime':{**{k:runtime[k] for k in ('updated_at','running','pid','jobs','by_state','indexed_documents','held_hosts','reserved_attempts','captured_bytes','waiting','reason','daily_request_limit','daily_byte_limit') if k in runtime},'process_live':live,'paused':control_state.get('paused',False),'stop_requested':control_state.get('stop',False)},'last_action':self.last_action,'warning':self.desk.warning}
+                    self.current={'updated_at':time.time(),'workers':workers,'events':events,'panels':panels,'usage':control.get('usage',{}),'runtime':{**{k:runtime[k] for k in ('updated_at','running','pid','jobs','by_state','indexed_documents','held_hosts','reserved_attempts','captured_bytes','waiting','reason','daily_request_limit','daily_byte_limit') if k in runtime},**runtime_health(runtime),'paused':control_state.get('paused',False),'stop_requested':control_state.get('stop',False)},'last_action':self.last_action,'warning':self.desk.warning}
             except Exception as error:
                 self.current['warning']=type(error).__name__
             time.sleep(1)
@@ -125,7 +131,7 @@ body{height:100dvh;display:flex;flex-direction:column;overflow:hidden}header{fle
 const token='__TOKEN__',feed=document.querySelector('#feed'),jump=document.querySelector('#jump');let paused=false,following=true,lastState=null,seen=new Set(),unread=0,initial=true;
 function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n}
 function draw(s){lastState=s;const workers=s.workers||[];document.querySelector('#summary').textContent=workers.length+' workers tracked · '+workers.filter(x=>x.state==='RECENT').length+' recent · updated '+new Date(s.updated_at*1000).toLocaleTimeString();document.querySelector('#connection').textContent='Local · connected';for(const a of s.actions||[]){const b=document.querySelector('[data-action='+a.id+']');if(b){b.disabled=!a.enabled;b.textContent=a.label}}
-const r=s.runtime||{},runtime=document.querySelector('#runtime');runtime.replaceChildren();runtime.append(el('span',r.paused?'Intake paused':r.process_live?'Worker live':'Worker heartbeat pending'));if(r.pid)runtime.append(el('span','PID '+r.pid));for(const [k,v]of [['Jobs',r.jobs],['Indexed',r.indexed_documents],['Held hosts',r.held_hosts]])if(v!==undefined)runtime.append(el('span',k+' '+Number(v).toLocaleString()));if(r.reserved_attempts!==undefined)runtime.append(el('span','Today '+r.reserved_attempts+' attempts · '+Math.round((r.captured_bytes||0)/1024)+' KiB'));if(r.by_state)runtime.append(el('span',Object.entries(r.by_state).map(([k,v])=>k+' '+v).join(' / ')));
+const r=s.runtime||{},runtime=document.querySelector('#runtime');runtime.replaceChildren();runtime.append(el('span',r.paused?'Intake paused':r.process_live?'Worker live':r.process_alive?'Worker running · awaiting source result':'Worker heartbeat pending'));if(r.pid)runtime.append(el('span','PID '+r.pid));for(const [k,v]of [['Jobs',r.jobs],['Indexed',r.indexed_documents],['Held hosts',r.held_hosts]])if(v!==undefined)runtime.append(el('span',k+' '+Number(v).toLocaleString()));if(r.reserved_attempts!==undefined)runtime.append(el('span','Today '+r.reserved_attempts+' attempts · '+Math.round((r.captured_bytes||0)/1024)+' KiB'));if(r.by_state)runtime.append(el('span',Object.entries(r.by_state).map(([k,v])=>k+' '+v).join(' / ')));
 const action=s.last_action||{};document.querySelector('#notice').textContent=s.warning|| (action.state? action.id+': '+action.state+(action.error?' · '+action.error:'') : (s.actions||[]).some(a=>a.enabled)?'':'Runtime controls are waiting for their owner’s command manifest.');
 if(!paused){const topic=document.querySelector('#topic').value;for(const e of s.events||[]){if(seen.has(e.id))continue;seen.add(e.id);if(topic!=='All'&&e.group!==topic)continue;const item=el('article',undefined,'entry'),by=el('div',undefined,'byline');by.append(el('time',new Date(e.at*1000).toLocaleTimeString()),el('strong',e.name));item.append(by,el('p',e.text));feed.append(item);if(!following)unread++}if(following)while(feed.children.length>150)feed.firstChild.remove();if(following)feed.scrollTop=feed.scrollHeight;else if(unread){jump.style.display='block';jump.textContent=unread+' new updates · return live'}}
 const box=document.querySelector('#panels'),opened=[...box.querySelectorAll('details[open]')].map(x=>x.dataset.id);box.replaceChildren(el('h2','OPERATIONS'));for(const p of s.panels||[]){const card=el('details',undefined,'card');card.dataset.id=p.id;if(opened.includes(p.id))card.open=true;const title=el('summary');title.append(el('span',p.title),el('span',p.state,'badge '+p.state));card.append(title,el('div',p.summary,'value'),el('div',(p.details||[]).join('\n'),'detail'));box.append(card)}initial=false}

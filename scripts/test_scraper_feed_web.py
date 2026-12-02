@@ -7,10 +7,16 @@ import time
 import unittest
 from unittest.mock import patch
 
-from scraper_feed_web import Dashboard, pipeline_panel
+from scraper_feed_web import Dashboard, pipeline_panel, runtime_health
 
 
 class WebTests(unittest.TestCase):
+    def test_running_fetch_is_separate_from_fresh_result(self):
+        with patch('scraper_feed_web.runner_matches',return_value=True):
+            health=runtime_health({'running':True,'pid':123,'updated_at':'2026-12-02T12:00:00+00:00'},now=1796212900)
+        self.assertTrue(health['process_alive'])
+        self.assertFalse(health['process_live'])
+        self.assertFalse(health['status_fresh'])
     def test_pipeline_panel_distinguishes_source_rows_and_stale_process(self):
         data={'updated_at':'2026-12-02T12:00:00+00:00','running':True,'pid':123,
               'structured_records':40,'extractions':3,'captures':{'extracted':4},
