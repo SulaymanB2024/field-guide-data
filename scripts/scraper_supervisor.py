@@ -358,7 +358,7 @@ def extraction(d, row, raw):
         d.execute("UPDATE captures SET state='extracted',extraction_key=?,error=NULL WHERE id=?", (key, row['id']))
         # Archive captures are history, not refresh candidates or current offers.
         if not row['archive_at'] and 'web.archive.org' not in row['url']:
-            hours = 8760 if name == 'ipeds-cost' else {'offers': 24, 'fees_terms': 168}.get(row['category'], 720)
+            hours = 8760 if name == 'ipeds-cost' else 24 if name == 'native-leasing' else {'offers': 24, 'fees_terms': 168}.get(row['category'], 720)
             try:
                 captured = datetime.fromisoformat(row['captured_at'].replace('Z', '+00:00')).timestamp()
             except (ValueError, AttributeError):

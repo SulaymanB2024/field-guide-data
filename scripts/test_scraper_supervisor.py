@@ -166,6 +166,7 @@ class PipelineTests(unittest.TestCase):
         actual = json.loads(self.d.execute('SELECT record_json FROM records').fetchone()[0])
         self.assertIsNone(actual['price_basis'])
         self.assertIsNone(actual['payment_period'])
+        self.assertEqual(self.d.execute('SELECT hours FROM refresh_sources').fetchone()[0], 24)
 
     def test_native_version_is_pinned_to_the_compiled_implementation(self):
         adapter = self.project / 'adapters.py'
