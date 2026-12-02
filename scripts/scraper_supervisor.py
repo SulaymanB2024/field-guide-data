@@ -543,7 +543,7 @@ def refresh(d, root):
             # A refresh resets that completed cycle's retry counter, never a
             # refusal, unfinished retry, quota reservation or host hold.
             with source:
-                changed = source.execute("UPDATE jobs SET state='ready',attempts=0,due=0,last_error=NULL WHERE url=? AND state='done' AND quality_category IN ('offers','fees_terms','academics','student_money','institutional_data','operator_overview') AND host NOT IN (SELECT host FROM holds)", (row['url'],)).rowcount
+                changed = source.execute("UPDATE jobs SET state='ready',attempts=0,due=0,last_error=NULL,priority=min(priority,?) WHERE url=? AND state='done' AND quality_category IN ('offers','fees_terms','academics','student_money','institutional_data','operator_overview') AND host NOT IN (SELECT host FROM holds)", (0 if row['hours'] == 24 else 100, row['url'])).rowcount
             if changed:
                 with d:
                     d.execute("UPDATE refresh_sources SET state='scheduled' WHERE url=?", (row['url'],))
@@ -583,6 +583,7 @@ def serve(root):
     with (root / 'supervisor.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with closing(connect(root)) as d:
+            status(d, root)
             thread = threading.Thread(target=agents, daemon=True)
             thread.start()
             try:

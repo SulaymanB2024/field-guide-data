@@ -183,16 +183,17 @@ class PipelineTests(unittest.TestCase):
 
     def test_refresh_only_requeues_completed_unheld_sources(self):
         with sqlite3.connect(self.root / 'queue.sqlite') as q:
-            q.executescript('CREATE TABLE jobs(url TEXT,host TEXT,state TEXT,attempts INT,due REAL,last_error TEXT,quality_category TEXT); CREATE TABLE holds(host TEXT); CREATE TABLE usage(attempts INT,bytes INT); INSERT INTO usage VALUES(17,30); INSERT INTO holds VALUES("held.edu");')
+            q.executescript('CREATE TABLE jobs(url TEXT,host TEXT,state TEXT,attempts INT,due REAL,last_error TEXT,quality_category TEXT,priority INT); CREATE TABLE holds(host TEXT); CREATE TABLE usage(attempts INT,bytes INT); INSERT INTO usage VALUES(17,30); INSERT INTO holds VALUES("held.edu");')
             for host, state in [('done.edu', 'done'), ('held.edu', 'done'), ('retry.edu', 'retry'), ('excluded.edu', 'done')]:
                 url = f'https://{host}/grades'
-                q.execute('INSERT INTO jobs VALUES(?,?,?,3,10,"old","academics")', (url, host, state))
+                q.execute('INSERT INTO jobs VALUES(?,?,?,3,10,"old","academics",6)', (url, host, state))
                 with self.d:
                     self.d.execute('INSERT INTO refresh_sources VALUES(?,1,0,24,"waiting")', (url,))
             q.execute("UPDATE jobs SET quality_category='excluded' WHERE host='excluded.edu'")
         self.assertEqual(s.refresh(self.d, self.root), 1)
         with sqlite3.connect(self.root / 'queue.sqlite') as q:
             self.assertEqual(q.execute('SELECT state,attempts FROM jobs WHERE host="done.edu"').fetchone(), ('ready', 0))
+            self.assertEqual(q.execute('SELECT priority FROM jobs WHERE host="done.edu"').fetchone()[0], 0)
             self.assertEqual(q.execute('SELECT state,attempts FROM jobs WHERE host="held.edu"').fetchone(), ('done', 3))
             self.assertEqual(q.execute('SELECT state,attempts FROM jobs WHERE host="retry.edu"').fetchone(), ('retry', 3))
             self.assertEqual(q.execute('SELECT * FROM usage').fetchone(), (17, 30))
