@@ -1,0 +1,51 @@
+# Autonomous source pipeline
+
+The existing Mac service now runs the downloader and extraction supervisor together. Open [Worker Feed](http://127.0.0.1:8395) for queue progress, structured rows, source refresh contracts and agent decisions. Start and Stop control the combined service.
+
+```mermaid
+flowchart LR
+    Q[Useful source queue] --> F[Guarded fetch and saved original]
+    F --> I[Search index]
+    I --> P[Source parser and version cache]
+    P --> W[Structured source warehouse]
+    P --> E[Grouped format problems]
+    E --> A[Leased source engineer agent]
+    A --> V[Validate against saved source]
+    V --> P
+    W --> R[Source refresh contracts]
+    R --> Q
+```
+
+The downloader retains originals and indexes documents. The supervisor reads those saved files, verifies their decoded SHA, and extracts source-native records into `autonomous/pipeline.sqlite`. It never makes a source request. Known leasing adapters and official IPEDS cost archives run as ordinary code. A source URL, body hash and parser version identify an extraction; repeated captures reuse it and retain their separate observation clocks.
+
+Query `source_records` in `pipeline.sqlite` for records joined to source URLs, capture/archive dates, retained files, source hashes, campus metadata and parser versions. Values, missing-value codes, payer basis and payment cadence keep their published representation. Raw source staging and website admission remain separate. IPEDS collection year is a field on each record; a 2024 collection captured in 2026 does not become 2026 tuition.
+
+## Agents manage exceptions
+
+One source-engineer role handles grouped source-format problems. It receives an evidence brief of at most 8 KB, uses the existing ChatGPT subscription through Codex CLI, and returns a fixed JSON decision. It can register a table parser, defer irrelevant material, or identify a case needing a code adapter. It does not receive arbitrary source commands or publication authority. App/plugin, shell, browser, memory and delegation features are disabled for this classifier job.
+
+Before a parser is admitted, the controller checks the live lease, exact observed URL, source bytes, published headers, selector and row widths. Parser installation and the job decision commit together. A reviewed shape can be reused on the same publisher only after the same source checks pass for each URL. Merged cells and nested tables require a specific adapter rather than guessed columns.
+
+Only one agent job runs at a time. Duplicate problems share one job; routine successes and an empty queue make no model calls. Jobs have leases, a four-minute deadline and two attempts. Auth and subscription quota failures pause agent dispatch while deterministic extraction continues. New code adapters need focused tests, a Git commit and a service restart; loaded code and its version hash stay paired until then. Complex code work remains visible in the repair backlog.
+
+Offer contracts revisit after 24 hours, fee contracts after seven days, academic tables after 30 days and fixed annual IPEDS cost editions after a year. The scheduler requeues only completed, currently useful, unheld sources. It cannot release access holds or unfinished retries. Wayback captures keep the archive clock and never become current refresh candidates.
+
+Generic university navigation beyond one discovery hop goes to scope review. Generated calendar dates, duplicated feeds, faceted historical-library navigation, login, fundraising and subscription pages do not create a new crawl frontier. Explicit academic and historical dataset sources retain their scope. Registered source ownership survives rediscovery.
+
+## Operate it
+
+Use the collector virtualenv Python with `scripts/scraper_service.py`:
+
+| Action | Effect |
+|---|---|
+| `status` | Read actual service PIDs, acquisition and extraction status |
+| `resume` | Start the existing combined service with its persistent queue |
+| `pause` | Pause acquisition and extraction between bounded jobs |
+| `stop` | Persist pause, unload the service and reap its child processes |
+| `agents-pause` | Pause new model jobs while ordinary extraction continues |
+| `agents-resume` | Permit new model jobs, respecting provider backoff |
+| `qa` | Run the focused acquisition tests |
+
+The existing service owns both stages; no second recurring LaunchAgent is installed. Local request and download quotas remain unlimited. Source admission, protected transport, provider quotas, host holds and the existing 5 GiB storage reserve remain in effect.
+
+Offline verification: run `python3 -B -m unittest test_scraper_supervisor test_scraper_service test_scraper_feed_web` from `scripts/`. The tests cover source replay, parser/cache identity, group reuse, atomic installation, leases, quota backoff, historical clocks, missing values, refresh eligibility and child cleanup.

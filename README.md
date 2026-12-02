@@ -10,6 +10,8 @@ The public snapshot contains the published housing registry and room quotes. Ful
 
 The [worker feed](docs/terminal-feed/README.md) shows a live terminal view of Codex teams, Claude sessions, collector progress and written updates. Run `scraper-feed` after installation, or `python3 scripts/scraper_feed.py --once` for a snapshot. It reads local status only and leaves the workers running independently.
 
+The [scraper supervisor](docs/SCRAPER_OPERATIONS.md) automatically extracts retained source records, caches unchanged parser results and assigns grouped format problems to leased agents. The local dashboard shows both downloading and structured-data progress.
+
 ## Campuses
 
 UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, UConn Storrs, UIUC and UCLA.

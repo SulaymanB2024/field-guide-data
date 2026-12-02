@@ -5,11 +5,24 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
-from scraper_feed_web import Dashboard
+from scraper_feed_web import Dashboard, pipeline_panel
 
 
 class WebTests(unittest.TestCase):
+    def test_pipeline_panel_distinguishes_source_rows_and_stale_process(self):
+        data={'updated_at':'2026-12-02T12:00:00+00:00','running':True,'pid':123,
+              'structured_records':40,'extractions':3,'captures':{'extracted':4},
+              'agent_jobs':{'resolved':1,'engineering':2}}
+        with patch('scraper_feed_web.runner_matches',return_value=True):
+            panel=pipeline_panel(data,now=1796212801)
+        self.assertEqual(panel['state'],'working')
+        self.assertIn('40 structured source rows',panel['summary'])
+        self.assertTrue(any('Site admission is separate' in item for item in panel['details']))
+        with patch('scraper_feed_web.runner_matches',return_value=False):
+            self.assertEqual(pipeline_panel(data,now=1796212801)['state'],'stale')
+
     def test_manifest_only_allows_named_owner_commands(self):
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'actions.json';path.write_text(json.dumps({'schema':'worker-feed-actions/1','actions':{'start':{'argv':[sys.executable,'-c','pass']},'delete':{'argv':['anything']}}}));path.chmod(0o600)

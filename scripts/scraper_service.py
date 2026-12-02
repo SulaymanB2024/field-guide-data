@@ -14,6 +14,7 @@ PROJECT = Path('/Users/sulaymanbowles/Projects/CodexWork/fg/decision-intelligenc
 BASE = PROJECT / 'coverage-closure-20261130/sources/north-texas'
 STATE = BASE / 'autonomous'
 WORKER = BASE / 'autonomous_worker.py'
+RUNTIME = Path(__file__).with_name('scraper_runtime.py')
 PYTHON = Path('/Users/sulaymanbowles/Projects/CodexWork/field-guide-data-collection-20261118/standing/.venv-llm/bin/python')
 WEB = Path(__file__).with_name('scraper_feed_web.py')
 WORKER_LABEL = 'com.sulayman.fieldguide.autonomous-sources'
@@ -21,9 +22,9 @@ WEB_LABEL = 'com.sulayman.fieldguide.scraper-dashboard'
 AGENTS = Path.home() / 'Library/LaunchAgents'
 
 
-def execute(argv, *, timeout=20, check=True):
+def execute(argv, *, timeout=20, check=True, cwd=BASE):
     result = subprocess.run([str(x) for x in argv], capture_output=True, text=True,
-                            timeout=timeout, cwd=BASE)
+                            timeout=timeout, cwd=cwd)
     if check and result.returncode:
         raise RuntimeError('Command failed: ' + str(argv[0]) + ' (exit ' + str(result.returncode) + ')')
     return result
@@ -44,7 +45,7 @@ def launch_status(label):
 
 def service_definition(label):
     if label == WORKER_LABEL:
-        args = [str(PYTHON), '-B', str(WORKER), 'serve',
+        args = [str(PYTHON), '-B', str(RUNTIME), 'serve',
                 '--max-requests', '0', '--max-bytes', '0']
     elif label == WEB_LABEL:
         args = [str(PYTHON), '-B', str(WEB), '--port', '8395']
@@ -70,9 +71,15 @@ def install(label):
     path = AGENTS / (label + '.plist')
     if path.exists():
         current = plistlib.loads(path.read_bytes())
-        legacy=list(expected['ProgramArguments'])
-        if label==WORKER_LABEL:legacy[-3],legacy[-1]='500','67108864'
-        if current.get('Label') != label or current.get('ProgramArguments') not in (expected['ProgramArguments'],legacy):
+        allowed = [expected['ProgramArguments']]
+        if label == WORKER_LABEL:
+            legacy = list(expected['ProgramArguments'])
+            legacy[2] = str(WORKER)
+            allowed.append(legacy)
+            capped = list(legacy)
+            capped[-3], capped[-1] = '500', '67108864'
+            allowed.append(capped)
+        if current.get('Label') != label or current.get('ProgramArguments') not in allowed:
             raise RuntimeError('Existing service has different ownership or arguments')
     temporary = path.with_suffix('.plist.tmp')
     temporary.write_bytes(plistlib.dumps(expected))
@@ -136,14 +143,26 @@ def status():
             'indexed_documents', 'held_hosts', 'usage_day', 'reserved_attempts',
             'captured_bytes', 'pid', 'running', 'until', 'waiting', 'last_result') if key in snapshot}
     control = json.loads((STATE / 'control.json').read_text()) if (STATE / 'control.json').exists() else {}
+    pipeline = json.loads((STATE / 'pipeline-status.json').read_text()) if (STATE / 'pipeline-status.json').exists() else {}
     return {'worker': launch_status(WORKER_LABEL), 'dashboard': launch_status(WEB_LABEL),
             'queue': safe, 'paused': control.get('paused', False),
-            'url': 'http://127.0.0.1:8395'}
+            'pipeline': pipeline, 'url': 'http://127.0.0.1:8395'}
+
+
+def agents_control(enabled):
+    path = STATE / 'control.json'
+    control = json.loads(path.read_text()) if path.exists() else {}
+    control['agents_enabled'] = enabled
+    temporary = path.with_suffix('.agents.tmp')
+    temporary.write_text(json.dumps(control))
+    temporary.chmod(0o600)
+    temporary.replace(path)
+    return {'agents_enabled': enabled}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('install', 'install-web', 'resume', 'pause', 'stop', 'status', 'qa', 'requeue'))
+    parser.add_argument('action', choices=('install', 'install-web', 'resume', 'pause', 'stop', 'status', 'qa', 'requeue', 'agents-pause', 'agents-resume'))
     action = parser.parse_args().action
     if action in ('install', 'resume', 'pause', 'stop'):
         result = change(action)
@@ -151,9 +170,12 @@ def main():
         result = install(WEB_LABEL)
     elif action == 'requeue':
         result = {'recovered_expired_claims': recover_expired(STATE / 'queue.sqlite', time.time())}
+    elif action in ('agents-pause', 'agents-resume'):
+        result = agents_control(action == 'agents-resume')
     elif action == 'qa':
-        result = execute([PYTHON, '-B', '-m', 'unittest', 'test_quote_queue', 'test_autonomous_worker'], timeout=20)
-        result = {'ok': result.returncode == 0, 'checks': 'queue and autonomous worker'}
+        execute([PYTHON, '-B', '-m', 'unittest', 'test_quote_queue', 'test_queue_quality', 'test_autonomous_worker'], timeout=20)
+        execute([PYTHON, '-B', '-m', 'unittest', 'test_scraper_supervisor', 'test_scraper_service', 'test_scraper_feed_web'], timeout=20, cwd=WEB.parent)
+        result = {'ok': True, 'checks': 'acquisition, scope, extraction, agent leases and service lifecycle'}
     else:
         result = status()
     print(json.dumps(result))
