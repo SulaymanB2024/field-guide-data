@@ -12,6 +12,8 @@ The [worker feed](docs/terminal-feed/README.md) shows a live terminal view of Co
 
 The [scraper supervisor](docs/SCRAPER_OPERATIONS.md) automatically extracts retained source records, caches unchanged parser results and assigns grouped format problems to leased agents. The local dashboard shows both downloading and structured-data progress.
 
+December 2 deployment: the existing Mac service now owns acquisition, extraction and agent dispatch. Its first working increment passed 37,800 source rows, including 5,867 official IPEDS cost entities with all 418 source columns. Project QA, real Start/Stop cleanup and 390/1440 dashboard checks passed. A matched fee-table job used 13,048 total tokens versus 26,423 before and returned the same 13 verified rows. Formats requiring new code remain in the engineering queue; their retained source examples define the next adapters.
+
 ## Campuses
 
 UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, UConn Storrs, UIUC and UCLA.
