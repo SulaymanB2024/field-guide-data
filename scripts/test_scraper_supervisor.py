@@ -81,6 +81,19 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.d.execute('SELECT count(*) FROM issues').fetchone()[0], 1)
         self.assertEqual(self.d.execute('SELECT state FROM captures WHERE id=2').fetchone()[0], 'extracted')
 
+    def test_repair_wakes_only_its_matching_source_shape(self):
+        one = self.capture()
+        s.issue(self.d, one, 'missing_adapter', HTML)
+        job = s.claim_issue(self.d, 'agent')
+        different = HTML.replace(b'Average GPA', b'Credits')
+        two = self.capture(2, url='https://university.edu/grades/other/', raw=different)
+        s.extraction(self.d, two, different)
+        three = self.capture(3, url='https://university.edu/grades/same/')
+        s.extraction(self.d, three, HTML)
+        s.apply_decision(self.d, job, self.decision(one), 'agent')
+        self.assertEqual(self.d.execute('SELECT state FROM captures WHERE id=2').fetchone()[0], 'needs_adapter')
+        self.assertEqual(self.d.execute('SELECT state FROM captures WHERE id=3').fetchone()[0], 'ready')
+
     def test_failed_install_rolls_back_adapter_and_leased_decision_together(self):
         row = self.capture()
         s.issue(self.d, row, 'missing_adapter', HTML)
@@ -100,6 +113,17 @@ class PipelineTests(unittest.TestCase):
         raw = HTML.replace(b'<td>ABC 101</td>', b'<td rowspan="2">ABC 101</td>')
         with self.assertRaisesRegex(ValueError, 'merged-cell'):
             s.table_rows(raw, 'table', ['Course', 'Average GPA'])
+
+    def test_incompatible_table_is_routed_to_code_work_without_a_model_call(self):
+        raw = HTML.replace(b'<td>ABC 101</td>', b'<td rowspan="2">ABC 101</td>')
+        row = self.capture(raw=raw)
+        s.issue(self.d, row, 'missing_adapter', raw)
+        self.assertEqual(self.d.execute('SELECT state FROM issues').fetchone()[0], 'engineering')
+        with self.d:self.d.execute("UPDATE issues SET state='ready'")
+        with patch.object(s.subprocess, 'Popen') as process:
+            self.assertTrue(s.run_agent(self.d, self.root))
+            process.assert_not_called()
+        self.assertEqual(self.d.execute('SELECT state,attempts FROM issues').fetchone()[:], ('engineering', 0))
 
     def test_nested_tables_are_not_emitted_as_parent_rows(self):
         raw = b'<table id="outer"><tr><th>A</th></tr><tr><td><table><tr><td>Nested</td></tr></table></td></tr></table>'
@@ -220,6 +244,9 @@ class PipelineTests(unittest.TestCase):
         with patch.object(s.subprocess, 'Popen', Process), patch.dict('os.environ', {'OPENAI_API_KEY': 'not-for-this-job'}):
             self.assertTrue(s.run_agent(self.d, self.root))
         self.assertIn('--ignore-user-config', seen['argv'])
+        self.assertIn('skills.include_instructions=false', seen['argv'])
+        self.assertIn('skills.max_context_tokens=1', seen['argv'])
+        self.assertTrue(any(arg.startswith('model_instructions_file=') for arg in seen['argv']))
         self.assertIn('secret_auth_storage', seen['argv'])
         self.assertIn('shell_tool', seen['argv'])
         self.assertEqual(seen['argv'][seen['argv'].index('--sandbox') + 1], 'read-only')

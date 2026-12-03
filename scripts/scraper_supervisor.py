@@ -113,6 +113,14 @@ def connect(root):
           FROM records r JOIN extractions e ON e.key=r.extraction_key
           JOIN captures c ON c.extraction_key=e.key;
     ''')
+    columns = {row[1] for row in d.execute('PRAGMA table_info(captures)')}
+    if 'issue_id' not in columns:
+        with d:
+            d.execute('ALTER TABLE captures ADD COLUMN issue_id TEXT')
+            # One replay links the pre-supervisor bootstrap rows to their
+            # precise problem group. Later repairs wake only that group.
+            d.execute("UPDATE captures SET state='ready' WHERE state IN ('needs_adapter','error')")
+    d.execute('CREATE INDEX IF NOT EXISTS captures_issue ON captures(issue_id,state)')
     with d:
         if setting(d, 'pipeline_policy', '') != 'source-native-3':
             d.execute("UPDATE captures SET state='ready' WHERE state='indexed_only' AND complete=1 AND category='operator_overview'")
@@ -191,6 +199,12 @@ def tables(raw):
         headers = [c.get_text(' ', strip=True) for c in first.find_all(['th', 'td'], recursive=False)] if first else []
         if not headers or not any(headers):
             continue
+        groups = [row.find_all(['th', 'td'], recursive=False) for row in table.find_all('tr')
+                  if row.find_parent('table') is table]
+        extractable = (1 < len(groups) <= 20000 and any(groups[1:])
+                       and all(not group or len(group) == len(headers) and all(
+                           cell.get('rowspan', '1') == '1' and cell.get('colspan', '1') == '1'
+                           and cell.find('table') is None for cell in group) for group in groups))
         parts = []
         node = table
         while node.name and node.name != '[document]':
@@ -201,7 +215,7 @@ def tables(raw):
             if node is None:
                 break
         result.append({'selector': ' > '.join(parts), 'headers': headers,
-                       'text': table.get_text(' ', strip=True)[:900]})
+                       'extractable': extractable, 'text': table.get_text(' ', strip=True)[:900]})
     return result
 
 
@@ -288,7 +302,8 @@ def issue(d, row, kind, raw=b'', reason=''):
             VALUES(?,'source-engineer',?,?,?,?,?,?,?,?)
             ON CONFLICT(id) DO UPDATE SET occurrences=occurrences+1,updated_at=excluded.updated_at''',
             (key, kind, host, row['category'], row['id'],
-             'ready' if preview or kind == 'schema_error' else 'engineering', reason[:800], clock(), clock()))
+             'ready' if any(item['extractable'] for item in preview) else 'engineering', reason[:800], clock(), clock()))
+        d.execute('UPDATE captures SET issue_id=? WHERE id=?', (key, row['id']))
     return key
 
 
@@ -426,8 +441,7 @@ def apply_decision(d, job, decision, owner):
             install_table(d, row, decision['selector'], decision['expected_headers'], job['id'])
             # Revisit the existing cohort once, using a deterministic header
             # check on each source. No extra model job or network request.
-            d.execute("UPDATE captures SET state='ready' WHERE category=? AND (url LIKE ? OR url LIKE ?) AND state IN ('needs_adapter','error')",
-                      (job['category'], 'https://' + job['host'] + '/%', 'http://' + job['host'] + '/%'))
+            d.execute("UPDATE captures SET state='ready' WHERE issue_id=? AND state IN ('needs_adapter','error')", (job['id'],))
             d.execute("UPDATE captures SET state='ready' WHERE id=?", (row['id'],))
         d.execute('UPDATE issues SET state=?,reason=?,decision=?,owner=NULL,lease_until=NULL,updated_at=? WHERE id=? AND owner=?',
                   (state, decision['reason'], packed(decision), clock(), job['id'], owner))
@@ -456,7 +470,12 @@ def run_agent(d, root):
              'captured_at': row['captured_at'], 'archive_at': row['archive_at'],
              'occurrences': job['occurrences']}
     try:
-        brief['tables'] = tables(read_body(row))
+        brief['tables'] = [item for item in tables(read_body(row)) if item['extractable']]
+        if not brief['tables']:
+            with d:
+                d.execute("UPDATE issues SET state='engineering',attempts=max(0,attempts-1),owner=NULL,lease_until=NULL,reason=? WHERE id=? AND owner=?",
+                          ('No compatible source table; requires a source-specific code adapter', job['id'], owner))
+            return True
         # Bound model context independently from the length of a captured page.
         brief['tables'] = brief['tables'][:6]
         for item in brief['tables']:
@@ -478,6 +497,8 @@ def run_agent(d, root):
             environment.pop(key, None)
         argv = [str(Path.home() / '.local/bin/codex'), 'exec', '--ignore-user-config',
                 '--enable', 'secret_auth_storage',
+                '-c', 'skills.include_instructions=false', '-c', 'skills.max_context_tokens=1',
+                '-c', 'model_instructions_file=' + json.dumps(str(Path(__file__).with_name('scraper_agent_instructions.md'))),
                 '-c', 'cli_auth_credentials_store="keyring"', '-c', 'forced_login_method="chatgpt"',
                 '-c', 'approval_policy="never"',
                 '--disable', 'apps', '--disable', 'plugins', '--disable', 'memories',
@@ -485,7 +506,7 @@ def run_agent(d, root):
                 '--disable', 'standalone_web_search', '--disable', 'browser_use',
                 '-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort="low"',
                 '--sandbox', 'read-only', '--skip-git-repo-check', '--ephemeral',
-                '--color', 'never', '--output-schema', str(schema),
+                '--color', 'never', '--json', '--output-schema', str(schema),
                 '--output-last-message', str(run / 'decision.json'), '-']
         with (run / 'agent.log').open('w') as log:
             with AGENT_LOCK:
@@ -524,6 +545,13 @@ def run_agent(d, root):
             raise RuntimeError(f'Codex source agent exited {process.returncode}; see bounded local run log')
         apply_decision(d, job, load_json(run / 'decision.json'), owner)
         with d:
+            for line in (run / 'agent.log').read_text().splitlines():
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if event.get('type') == 'turn.completed' and event.get('usage'):
+                    set_setting(d, 'last_agent_usage', packed(event['usage']))
             set_setting(d, 'last_agent_decision', packed({'at': clock(), 'issue_id': job['id'],
                         'url': row['url'], 'action': load_json(run / 'decision.json').get('action')}))
             set_setting(d, 'agent_waiting', '')
