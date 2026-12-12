@@ -52,6 +52,32 @@ class PipelineTests(unittest.TestCase):
         s.apply_decision(self.d, job, self.decision(row), 'agent')
         return job
 
+    def test_listing_adapter_uses_validated_raw_and_preserves_unmatched_routes(self):
+        url = "https://700river.com/floorplans/unit-" + "a" * 32 + "/"
+        raw = (b'<html><body>#45 | Lease <section>#45 1 bed 1 bath 600 sq. ft. Floorplan A1 '
+               b'Floor 4 Available Now $1,040 /mo* 12 months $1,000 Base Rent</section></body></html>')
+        row = self.capture(1, url, raw, category='offers')
+        s.extraction(self.d, row, raw, schedule_refresh=False)
+        s.extraction(self.d, self.capture(2, url, raw, category='offers'), raw, schedule_refresh=False)
+        self.assertEqual(self.d.execute("SELECT count(*) FROM records").fetchone()[0], 1)
+        self.assertEqual(self.d.execute("SELECT count(*) FROM source_records").fetchone()[0], 2)
+        self.assertEqual(self.d.execute("SELECT count(*) FROM refresh_sources").fetchone()[0], 0)
+        observation = self.d.execute("SELECT * FROM source_records LIMIT 1").fetchone()
+        self.assertEqual(observation['adapter'], 'public-listing')
+        self.assertEqual(json.loads(observation['record_json'])['base_rent'], '$1,000')
+        other = self.capture(3, url, b"<html>Removed</html>", category='offers')
+        s.extraction(self.d, other, b"<html>Removed</html>")
+        self.assertEqual(self.d.execute("SELECT state FROM captures WHERE id=3").fetchone()[0], 'needs_adapter')
+
+    def test_listing_adapter_does_not_claim_archives_or_incomplete_documents(self):
+        url = "https://700river.com/floorplans/unit-" + "a" * 32 + "/"
+        raw = (b'<html><body>#45 | Lease <section>#45 1 bed 1 bath 600 sq. ft. Floorplan A1 '
+               b'Floor 4 Available Now $1,040 /mo* 12 months $1,000 Base Rent</section></body></html>')
+        for i, flags in enumerate((dict(complete=0), dict(archive_at="2026-01-01T00:00:00Z")), 1):
+            row = self.capture(i, url, raw, category='offers', **flags)
+            s.extraction(self.d, row, raw)
+        self.assertEqual(self.d.execute("SELECT count(*) FROM records").fetchone()[0], 0)
+
     def test_two_captures_share_one_extraction_but_keep_both_source_clocks(self):
         first = self.capture(captured_at='2026-12-01T12:00:00+00:00')
         self.register(first)

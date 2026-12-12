@@ -27,6 +27,8 @@ import types
 from urllib.parse import urlsplit
 
 from scraper_service import BASE, PROJECT, STATE
+import listing_evidence
+import retained_listings
 from scraper_acc import VERSION as ACC_VERSION, acc_records, acc_url
 from scraper_bulk import ipeds_cost, ipeds_cost_url
 from scraper_leasing import VERSION as LEASING_VERSION, endpoint as leasing_endpoint, leasing_records
@@ -196,6 +198,17 @@ def sync(d, root, batch=512):
                  OR c.url LIKE 'https://nces.ed.gov/ipeds/complete-data-files/COST1_%')''').fetchall()
     with d:
         for row in rows + native:
+            if row['origin'] == retained_listings.ORIGIN:
+                # The same URL can have a current job. Its owner, identity and
+                # refresh settings do not belong to this older source registry.
+                row = dict(row)
+                row['category'] = 'historical'
+                row['meta'] = packed({
+                    'source_registry': retained_listings.ORIGIN,
+                    'source_id': retained_listings.source_id(row['url'], row['captured_at'], row['sha']),
+                    'property_identity': 'not inferred from source assignment',
+                    'completeness_basis': 'receipt byte count, SHA-256 and closing HTML tag',
+                })
             known = native_adapter(b'', original_url(row['url'])) or ipeds_cost_url(original_url(row['url']))
             state = 'ready' if row['complete'] and (row['category'] in USEFUL | {'historical'} or known) else 'indexed_only'
             if row['origin'] == 'internal_discovery_seed':
@@ -406,6 +419,11 @@ def extraction(d, row, raw, *, schedule_refresh=True):
         name = 'ipeds-cost'
         version = BULK_VERSION
         parse = lambda: ipeds_cost(raw, original_url(row['url']))
+    elif (row['complete'] == 1 and not row['archive_at']
+          and listing_evidence.endpoint(row['url'])
+          and (listing_rows := listing_evidence.extract_raw(row['url'], raw))):
+        name, version = 'public-listing', listing_evidence.VERSION
+        parse = lambda: listing_rows
     elif native_adapter(raw, original_url(row['url'])):
         name, version = 'native-leasing', native_version()
         parse = lambda: native_extract(raw, original_url(row['url']))
@@ -436,7 +454,10 @@ def extraction(d, row, raw, *, schedule_refresh=True):
     with d:
         d.execute("UPDATE captures SET state='extracted',extraction_key=?,error=NULL WHERE id=?", (key, row['id']))
         # Archive captures are history, not refresh candidates or current offers.
-        if schedule_refresh and not row['archive_at'] and 'web.archive.org' not in row['url']:
+        retained = (row['category'] == 'historical'
+                    and json.loads(row['meta'] or '{}').get('source_registry') == retained_listings.ORIGIN)
+        if (schedule_refresh and not retained and not row['archive_at']
+                and 'web.archive.org' not in row['url']):
             hours = 8760 if name == 'ipeds-cost' else 24 if name == 'native-leasing' else {'offers': 24, 'fees_terms': 168}.get(row['category'], 720)
             try:
                 captured = datetime.fromisoformat(row['captured_at'].replace('Z', '+00:00')).timestamp()
