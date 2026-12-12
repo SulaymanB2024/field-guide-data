@@ -1,5 +1,7 @@
 # Field Guide Data
 
+> **Collection retired · December 11, 2026 CT.** The Mac collectors and agent dispatch have stopped. The raw collector schedule is disabled in this revision. Keep the queue, holds, published data and private snapshots intact. The operating instructions below document the former setup. Do not reinstall or restart without a new owner decision.
+
 Open research data about housing, academic choices, costs and campus services at ten university communities.
 
 This repository contains collection tools, schemas and selected datasets already published by the Field Guide network. Detailed raw research, unpublished joins and photo archives are maintained in a private research warehouse.

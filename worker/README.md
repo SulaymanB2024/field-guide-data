@@ -1,6 +1,8 @@
 # Field Guide raw collector
 
-The native-list priority update in this source revision is prepared for release. The production collector continues on its previous deployed version while the deployment approval gate is unresolved.
+> **Collection retired · December 11, 2026 CT.** The Mac collectors and agent dispatch have stopped. The raw collector schedule is disabled in this revision. Keep the queue, holds, published data and private snapshots intact. The operating instructions below document the former setup. Do not reinstall or restart without a new owner decision.
+
+The native-list priority update remains unreleased. Changing the collection schedule leaves the deployed code, database and read routes intact.
 
 The scheduled Cloudflare Worker gives the guide network a shared acquisition queue and a dated audit trail. The Worker and its D1 database are named `field-guide-raw-data`. The existing Campus Streams Worker, routes and database operate separately.
 
