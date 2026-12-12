@@ -81,6 +81,116 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.d.execute('SELECT count(*) FROM issues').fetchone()[0], 1)
         self.assertEqual(self.d.execute('SELECT state FROM captures WHERE id=2').fetchone()[0], 'extracted')
 
+    def test_reused_shape_parses_once_and_obeys_offline_refresh_setting(self):
+        self.register(self.capture())
+        row = self.capture(2, url='https://university.edu/grades/another/')
+        import bs4
+        constructor = bs4.BeautifulSoup.__init__
+        calls = []
+
+        def counted(*args, **kwargs):
+            calls.append(True)
+            return constructor(*args, **kwargs)
+
+        with patch.object(bs4.BeautifulSoup, '__init__', counted):
+            s.extraction(self.d, row, HTML, schedule_refresh=False)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.d.execute('SELECT count(*) FROM refresh_sources').fetchone()[0], 0)
+        self.assertEqual(self.d.execute('SELECT count(*) FROM source_records').fetchone()[0], 1)
+
+    def test_reuse_rejects_different_raw_bytes_before_registration(self):
+        self.register(self.capture())
+        row = self.capture(2, url='https://university.edu/grades/another/')
+        with self.assertRaisesRegex(ValueError, 'Source changed'):
+            s.extraction(self.d, row, HTML.replace(b'3.42', b'4.0'))
+        self.assertEqual(self.d.execute('SELECT count(*) FROM adapters').fetchone()[0], 1)
+        self.assertEqual(self.d.execute('SELECT count(*) FROM records').fetchone()[0], 0)
+
+    def test_compatible_and_merged_tables_cannot_poison_each_others_groups(self):
+        merged = HTML.replace(b'<td>ABC 101</td>', b'<td rowspan="2">ABC 101</td>')
+        s.extraction(self.d, self.capture(raw=merged), merged)
+        s.extraction(self.d, self.capture(2, url='https://university.edu/two'), HTML)
+        self.assertEqual(dict(self.d.execute('SELECT state,count(*) FROM issues GROUP BY state')),
+                         {'engineering': 1, 'ready': 1})
+
+    def test_oversized_first_table_preserves_later_compatible_witnesses(self):
+        preview = s.tables(HTML)
+        large = dict(preview[0], headers=['☀' * 3000])
+        brief = {'url': 'https://university.edu'}
+        picked = s.evidence_tables(brief, [large, *preview])
+        self.assertEqual(picked, preview)
+        self.assertLessEqual(len(s.packed(dict(brief, tables=picked)).encode()), 8000)
+        self.assertEqual(len(s.evidence_tables(brief, preview * 7)), 6)
+        self.assertEqual(s.evidence_tables({'url': '☀'*3000}, preview), [])
+
+    def test_no_classifier_call_when_all_witnesses_exceed_budget(self):
+        raw = HTML.replace(b'Course', b'x' * 8100)
+        row = self.capture(raw=raw)
+        s.extraction(self.d, row, raw)
+        with patch.object(s.subprocess, 'Popen') as process:
+            self.assertTrue(s.run_agent(self.d, self.root))
+            process.assert_not_called()
+        self.assertEqual(self.d.execute('SELECT state,attempts FROM issues').fetchone()[:], ('engineering', 0))
+
+    def test_table_decision_requires_evidence_from_the_presented_brief(self):
+        row = self.capture()
+        s.issue(self.d, row, 'missing_adapter', HTML)
+        job = s.claim_issue(self.d, 'agent')
+        with self.assertRaisesRegex(ValueError, 'agent brief'):
+            s.apply_decision(self.d, job, self.decision(row), 'agent', evidence=[])
+        with self.assertRaisesRegex(ValueError, 'Non-table'):
+            s.apply_decision(self.d, job, self.decision(row, action='defer'), 'agent')
+        with self.assertRaisesRegex(ValueError, 'table fields'):
+            s.apply_decision(self.d, job, self.decision(row, expected_headers=[1]), 'agent')
+        self.assertEqual(self.d.execute('SELECT count(*) FROM adapters').fetchone()[0], 0)
+
+    def test_stale_claim_cannot_wake_an_already_extracted_sample(self):
+        row = self.capture()
+        s.issue(self.d, row, 'missing_adapter', HTML)
+        job = s.claim_issue(self.d, 'agent')
+        with self.d:
+            self.d.execute("UPDATE captures SET state='extracted' WHERE id=1")
+        with self.assertRaisesRegex(ValueError, 'sample'):
+            s.apply_decision(self.d, job, self.decision(row), 'agent')
+        self.assertEqual(self.d.execute('SELECT state FROM captures').fetchone()[0], 'extracted')
+
+    def test_deferrals_are_atomic_scoped_and_apply_to_future_matches(self):
+        for i in range(1, 4):
+            row = self.capture(i, url=f'https://university.edu/grades/{i}/')
+            s.extraction(self.d, row, HTML)
+        diff = HTML.replace(b'Average GPA', b'Hours')
+        s.extraction(self.d, self.capture(4, raw=diff), diff)
+        with self.d:
+            self.d.execute("UPDATE captures SET state='error',error='preserve' WHERE id=3")
+            self.d.execute("UPDATE issues SET due=? WHERE sample_id=4", (time.time()+600,))
+        job = s.claim_issue(self.d, 'agent')
+        decision = dict(action='defer', reason='Navigation', selector='', expected_headers=[], url_prefix='')
+        s.apply_decision(self.d, job, decision, 'agent')
+        s.extraction(self.d, self.capture(5), HTML)
+        self.assertEqual(dict(self.d.execute('SELECT id,state FROM captures')),
+                         {1:'deferred', 2:'deferred', 3:'error', 4:'needs_adapter', 5:'deferred'})
+        self.assertEqual(self.d.execute('SELECT error FROM captures WHERE id=3').fetchone()[0], 'preserve')
+
+    def test_legacy_backfill_requires_a_matching_defer_decision(self):
+        for i in range(1, 6):
+            row = self.capture(i, url=f'https://university.edu/grades/{i}/')
+            s.extraction(self.d, row, HTML)
+        with self.d:
+            self.d.execute("UPDATE issues SET state='deferred',decision=?", (s.packed({'action':'defer'}),))
+            self.d.execute("UPDATE captures SET issue_id='other' WHERE id=2")
+            self.d.execute("INSERT INTO issues(id,state,kind,decision) VALUES('other','deferred','missing_adapter','{}')")
+            self.d.execute("UPDATE captures SET state='extracted',extraction_key='saved' WHERE id=3")
+            self.d.execute("UPDATE captures SET state='error',error='do not touch' WHERE id=4")
+            self.d.execute("UPDATE captures SET state='ready' WHERE id=5")
+            s.set_setting(self.d, 'deferred_cohorts', '0')
+        for _ in range(2):
+            other = s.connect(self.root)
+            try:
+                self.assertEqual(dict(other.execute('SELECT id,state FROM captures')),
+                                 {1:'deferred', 2:'needs_adapter', 3:'extracted', 4:'error', 5:'ready'})
+            finally:
+                other.close()
+
     def test_repair_wakes_only_its_matching_source_shape(self):
         one = self.capture()
         s.issue(self.d, one, 'missing_adapter', HTML)
