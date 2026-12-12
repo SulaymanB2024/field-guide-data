@@ -20,7 +20,7 @@ VERSION = sha256(Path(__file__).read_bytes()).hexdigest()[:20]
 MAX_BYTES = 4 * 1024 * 1024
 # Only observed property publishers. A URL shape alone is not a registration.
 PROPERTIES = frozenset("""
-700river.com ashtoninaustin.com avelynsanmarcos.com azullakeshore.com
+700river.com alexanwaterloo.com thegroveaptsatx.com ashtoninaustin.com avelynsanmarcos.com azullakeshore.com
 bellanovaatjubileepark.com birchwaydenton.com crosstownatx.com districtatsoco.com
 elandenton.com fifteen12bryanapts.com flatz512.com futuranonacove.com haus5350.com
 hawthornegrovesapts.com livethemerriman.com livezoey.com olteraatx.com
