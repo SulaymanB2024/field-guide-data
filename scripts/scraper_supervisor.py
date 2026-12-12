@@ -27,6 +27,7 @@ import types
 from urllib.parse import urlsplit
 
 from scraper_service import BASE, PROJECT, STATE
+from scraper_acc import VERSION as ACC_VERSION, acc_records, acc_url
 from scraper_bulk import ipeds_cost, ipeds_cost_url
 
 ADAPTER_ROOT = PROJECT / 'hard-extraction'
@@ -334,13 +335,16 @@ def reuse_table(d, row, raw, ticket):
     return True
 
 
-def extraction(d, row, raw):
+def extraction(d, row, raw, *, schedule_refresh=True):
     adapter = d.execute('SELECT * FROM adapters WHERE url_prefix=? ORDER BY created_at DESC,rowid DESC LIMIT 1',
                         (row['url'],)).fetchone()
     if adapter:
         name = 'published-table'
         version = adapter['id'] + ':' + digest(marshal.dumps(table_rows.__code__))[:20]
         parse = lambda: table_rows(raw, adapter['selector'], json.loads(adapter['headers']))
+    elif acc_url(original_url(row['url'])):
+        name, version = 'acc-floorplans', ACC_VERSION
+        parse = lambda: acc_records(raw, original_url(row['url']))
     elif ipeds_cost_url(original_url(row['url'])):
         name = 'ipeds-cost'
         version = BULK_VERSION
@@ -373,7 +377,7 @@ def extraction(d, row, raw):
     with d:
         d.execute("UPDATE captures SET state='extracted',extraction_key=?,error=NULL WHERE id=?", (key, row['id']))
         # Archive captures are history, not refresh candidates or current offers.
-        if not row['archive_at'] and 'web.archive.org' not in row['url']:
+        if schedule_refresh and not row['archive_at'] and 'web.archive.org' not in row['url']:
             hours = 8760 if name == 'ipeds-cost' else 24 if name == 'native-leasing' else {'offers': 24, 'fees_terms': 168}.get(row['category'], 720)
             try:
                 captured = datetime.fromisoformat(row['captured_at'].replace('Z', '+00:00')).timestamp()

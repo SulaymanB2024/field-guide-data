@@ -14,6 +14,8 @@ The [scraper supervisor](docs/SCRAPER_OPERATIONS.md) automatically extracts reta
 
 December 2 deployment: the existing Mac service now owns acquisition, extraction and agent dispatch. Its first working increment passed 37,800 source rows, including 5,867 official IPEDS cost entities with all 418 source columns. Project QA, real Start/Stop cleanup and 390/1440 dashboard checks passed. A matched fee-table job used 13,048 total tokens versus 26,423 before and returned the same 13 verified rows. Formats requiring new code remain in the engineering queue; their retained source examples define the next adapters.
 
+The [American Campus replay](docs/SCRAPER_OPERATIONS.md#american-campus-source-replay) recovers dated plan inventories and layout terms from verified local captures. Private records retain publisher fee flags, availability and payment labels.
+
 ## Campuses
 
 UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, UConn Storrs, UIUC and UCLA.

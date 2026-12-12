@@ -51,3 +51,11 @@ Use the collector virtualenv Python with `scripts/scraper_service.py`:
 The existing service owns both stages; no second recurring LaunchAgent is installed. Local request and download quotas remain unlimited. Source admission, protected transport, provider quotas, host holds and the existing 5 GiB storage reserve remain in effect.
 
 Offline verification: run `python3 -B -m unittest test_scraper_supervisor test_scraper_service test_scraper_feed_web` from `scripts/`. The tests cover source replay, parser/cache identity, group reuse, atomic installation, leases, quota backoff, historical clocks, missing values, refresh eligibility and child cleanup.
+
+## American Campus source replay
+
+The supervisor accepts exact American Campus inventory and detail JSON endpoints. In the private database, filter `source_records` by `adapter='acc-floorplans'`. Each `acc_inventory` row describes a plan within a published term. Each `acc_layout` describes an individual layout. Join on both `floorplan_id` and `term_id` when comparing these observations, keeping the capture clocks separate. Adding the two counts would double count plans.
+
+Read `raw_record` for the original fields, including the pricing label, masks, availability, promotion, base and adjusted amounts, fee waivers and suppression flags. An installment per person does not establish monthly rent. Zero adjusted prices do not establish free rent. These historical observations require separate review before any publication.
+
+Run `python -B scripts/replay_acc.py` with the collector interpreter for a read-only preview. Add `--apply` to process complete pending captures in the missing-adapter engineering queue. When originals have moved off disk, replay uses the matching indexed document only if the original SHA-256 can be reproduced. It restores missing gzip files without overwriting existing ones. Failed sources remain pending and cause a nonzero exit. Reruns skip extracted rows. Backfill neither requests publisher pages nor schedules refreshes. New captures use the normal supervisor refresh policy.
