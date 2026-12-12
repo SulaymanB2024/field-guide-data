@@ -87,3 +87,7 @@ Price text and availability are historical observations. An annual lease label d
 Run `python3 -B scripts/scraper_integrity.py` for a read-only check of the active warehouse or pass `--database /path/to/pipeline.sqlite` for a saved snapshot. It prints counts without URLs or source text. A shared extraction contributes one set of stored records and another observation for every capture containing it.
 
 The command exits nonzero on an empty warehouse, SQLite failure, inconsistent record metadata, broken source links, record-count drift, an invalid refresh target or a pending capture whose group already has a recorded deferral. Its checks cover internal consistency. They do not verify availability of offloaded originals or whether published facts remain current.
+
+## Measure dispatchable coverage
+
+Run `python3 -B scripts/scraper_dispatch.py` on the Mac or supply `--database /path/to/queue.sqlite`. The report separates ready, retry and normal follow-up states from jobs eligible under the scheduler's attempt, hold, due-time and host-cooldown rules. Each blocked row gets one reason. Host counts can overlap across reasons. The role counts and largest publisher hosts use eligible jobs only. The report reads one snapshot without claiming a job. Transport readiness, operator pause and quota checks still apply separately.
