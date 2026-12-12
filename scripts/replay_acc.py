@@ -10,21 +10,19 @@ import sqlite3
 import tempfile
 
 import scraper_supervisor as s
+from scraper_index import IndexedText
 from scraper_acc import PREFIX, acc_records, acc_url
 
 
-def recover(source, row):
-    # The FTS rowid is an optimization, not proof of document identity.
-    document = source.execute('''SELECT f.body FROM documents d
-        JOIN search f ON f.rowid=d.id AND f.doc_id=d.id
+def recover(source, row, *, index=None):
+    document = source.execute('''SELECT 1 FROM documents d
         WHERE d.id=? AND d.url=? AND d.sha=? AND d.complete=1
-        AND d.captured_at IS ? AND d.archive_at IS ? AND d.raw_path=?
-        AND length(CAST(f.body AS BLOB))<=?''',
+        AND d.captured_at IS ? AND d.archive_at IS ? AND d.raw_path=?''',
         (row['id'], row['url'], row['sha'], row['captured_at'], row['archive_at'],
-         row['raw_path'], s.LIMIT)).fetchone()
-    if not document or not isinstance(document[0], str):
+         row['raw_path'])).fetchone()
+    body = (index or IndexedText(source)).read(row['id'], max_bytes=s.LIMIT) if document else None
+    if body is None:
         raise ValueError('No matching complete indexed document')
-    body = document[0]
     # Early indexers decoded &nbsp; inside JSON. Accept only the original digest.
     for candidate in (body, body.replace('\xa0', '&nbsp;')):
         raw = candidate.encode('utf-8')
@@ -58,6 +56,8 @@ def replay(root, apply=False):
                                  uri=True, timeout=10)) as d, closing(sqlite3.connect(
             (root / 'queue.sqlite').as_uri() + '?mode=ro', uri=True, timeout=10)) as source:
         d.row_factory = sqlite3.Row
+        source.execute("BEGIN")
+        index = IndexedText(source)
         candidates = d.execute('''SELECT c.* FROM captures c JOIN issues i ON i.id=c.issue_id
             WHERE c.state='needs_adapter' AND c.complete=1 AND c.url GLOB ?
             AND i.state='engineering' AND i.kind='missing_adapter'
@@ -69,7 +69,7 @@ def replay(root, apply=False):
             totals['candidates'] += 1
             try:
                 missing = not Path(row['raw_path']).exists()
-                raw = recover(source, row) if missing else s.read_body(row)
+                raw = recover(source, row, index=index) if missing else s.read_body(row)
                 output = acc_records(raw, row['url'])
                 if apply:
                     if missing:

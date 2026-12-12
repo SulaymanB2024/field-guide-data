@@ -25,3 +25,9 @@ Lookup returns every exact match as one JSON object per line. It ignores case an
 ## December 11, 2026 verification
 
 The November 30–December 1 UTC snapshot produced 11,543 UT entries on 144 subject pages and 9,704 Texas A&M entries on 354 pages. Seven more Texas A&M pages had headings only. Three A&M entries carried a 2025–26 footer. All 21,247 passages were replayed from stored text. No public course or eligibility decisions changed.
+
+## Document linkage audit
+
+Run `python3 -B scripts/scraper_index.py /path/to/queue.sqlite` for a read-only count of linked documents, duplicate or missing links, invalid IDs and mismatched titles. A search row can have a different SQLite row number from its document after a rebuild. Catalog and American Campus replay now share an explicit document-ID lookup. They require a unique link, compare titles when present in both tables and recheck each link at read time. Original-body recovery still requires the exact SHA-256.
+
+On December 11, 2026, 152,614 of 152,615 documents had a unique matching link. Of those, 113,503 used a different search row number. One missing document stayed excluded. All 21,247 course excerpts still verified. These counts describe text availability, not new course captures or new admissions.

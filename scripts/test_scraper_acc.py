@@ -113,6 +113,15 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(obs['captured_at'], self.row['captured_at'])
         self.assertEqual(self.d.execute('SELECT count(*) FROM refresh_sources').fetchone()[0], 0)
 
+    def test_shifted_row_and_ambiguous_link(self):
+        with self.q:
+            self.q.execute("UPDATE search SET rowid=42 WHERE doc_id=1")
+        self.assertEqual(replay_acc.replay(self.root)['counts']['verified'], 1)
+        with self.q:
+            self.q.execute("INSERT INTO search VALUES(1,?,?)", (DETAIL, self.raw.decode()))
+        self.assertEqual(replay_acc.replay(self.root, True)['failed'], 1)
+        self.assertFalse(self.path.exists())
+
     def test_reject_unverified_or_wrong_document(self):
         for sql in ["UPDATE search SET body='{}'", 'UPDATE search SET doc_id=7',
                     'UPDATE documents SET complete=0', "UPDATE documents SET url='x'"]:

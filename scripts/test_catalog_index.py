@@ -93,6 +93,16 @@ class DatabaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Source mismatch"):
                 c.verify(self.conn, db)
 
+    def test_shifted_fts_rows_do_not_lose_courses(self):
+        with self.conn:
+            self.conn.execute("UPDATE search SET rowid=77 WHERE doc_id=1")
+        c.build(self.src, self.dest)
+        with c.closing(c.reader(self.dest)) as db:
+            self.assertEqual(c.verify(self.conn, db), 2)
+            self.conn.execute("INSERT INTO search VALUES(1,?)", (BODY,))
+            with self.assertRaisesRegex(ValueError, "Source mismatch"):
+                c.verify(self.conn, db)
+
     def test_preserve_prior_output(self):
         self.dest.write_bytes(b"prior")
         with self.assertRaises(FileExistsError):

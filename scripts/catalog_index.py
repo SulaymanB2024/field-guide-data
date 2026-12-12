@@ -10,6 +10,7 @@ import re
 import sqlite3
 import tempfile
 
+from scraper_index import IndexedText
 from scraper_service import STATE
 from tamu_courses import parse as parse_tamu
 
@@ -22,8 +23,8 @@ LEVEL = re.compile(
 )
 MARKER = "Catalogs › Courses › "
 SOURCES = """
-SELECT d.id,d.url,d.captured_at,d.sha,d.complete,d.archive_at,f.body
-FROM documents d LEFT JOIN search f ON f.rowid=d.id AND f.doc_id=d.id
+SELECT d.id,d.url,d.captured_at,d.sha,d.complete,d.archive_at
+FROM documents d
 WHERE d.url GLOB 'https://catalog.utexas.edu/courses/*/'
 OR d.url GLOB 'https://catalog.tamu.edu/undergraduate/course-descriptions/*/'
 OR d.url GLOB 'https://catalog.tamu.edu/graduate/course-descriptions/*/'
@@ -113,9 +114,10 @@ CREATE VIEW evidence AS SELECT campus,code,course_code,title,credits_text,level,
 """
 
 
-def populate(source, out):
+def populate(source, out, *, index=None):
+    index = index or IndexedText(source)
     out.executescript(SCHEMA)
-    for doc, url, captured, original, complete, archive, body in source.execute(SOURCES):
+    for doc, url, captured, original, complete, archive in source.execute(SOURCES):
         if UT.fullmatch(url):
             campus, parse = "UT", parse_ut
         elif TAMU.fullmatch(url):
@@ -130,7 +132,7 @@ def populate(source, out):
             or not re.fullmatch("[a-f0-9]{64}", original or "")
         ):
             status = "ineligible"
-        elif not isinstance(body, str) or not body.strip():
+        elif not (body := index.read(doc)) or not body.strip():
             status = "missing_text"
         else:
             digest = sha256(body.encode()).hexdigest()
@@ -172,7 +174,8 @@ def reader(path):
     return sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
 
 
-def verify(source, db):
+def verify(source, db, *, index=None):
+    index = index or IndexedText(source)
     if (
         db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
         or db.execute("PRAGMA foreign_key_check").fetchone()
@@ -186,13 +189,14 @@ def verify(source, db):
         "SELECT doc_id,url,captured_at,original_sha,text_sha,campus FROM sources WHERE status='indexed'"
     ):
         row = source.execute(
-            """SELECT f.body FROM documents d JOIN search f ON f.rowid=d.id AND f.doc_id=d.id
+            """SELECT 1 FROM documents d
             WHERE d.id=? AND d.url=? AND d.captured_at=? AND d.sha=? AND d.complete=1 AND d.archive_at IS NULL""",
             (doc, url, captured, original),
         ).fetchone()
-        if not row or sha256(row[0].encode()).hexdigest() != digest:
+        body = index.read(doc) if row else None
+        if not body or sha256(body.encode()).hexdigest() != digest:
             raise ValueError(f"Source mismatch at document {doc}")
-        expected = (parse_ut if campus == "UT" else parse_tamu)(url, row[0])
+        expected = (parse_ut if campus == "UT" else parse_tamu)(url, body)
         stored = db.execute(
             """SELECT id,course_code,title,credits_text,level,catalog_year,start,end,
             excerpt,pre_corequisites,restrictions FROM courses WHERE doc_id=? ORDER BY start""",
@@ -206,7 +210,7 @@ def verify(source, db):
             if (
                 values != [item.get(k) for k in fields]
                 or codes.get(cid) != set(aliases(campus, item["course_code"]))
-                or row[0][item["start"] : item["end"]] != item["excerpt"]
+                or body[item["start"] : item["end"]] != item["excerpt"]
             ):
                 raise ValueError(f"Evidence mismatch at document {doc}")
             total += 1
@@ -220,8 +224,10 @@ def build(queue, dest):
     with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         path = Path(tmp) / "catalog.sqlite"
         with closing(reader(queue)) as source, closing(sqlite3.connect(path)) as out:
-            populate(source, out)
-            print("Verified excerpts", verify(source, out))
+            source.execute("BEGIN")
+            index = IndexedText(source)
+            populate(source, out, index=index)
+            print("Verified excerpts", verify(source, out, index=index))
             for row in out.execute("SELECT campus,status,count(*) FROM sources GROUP BY 1,2"):
                 print(*row)
             for row in out.execute("SELECT campus,count(*),count(DISTINCT code) FROM evidence GROUP BY 1"):
@@ -245,6 +251,7 @@ if __name__ == "__main__":
         with closing(reader(args.database)) as db:
             if args.verify:
                 with closing(reader(args.queue)) as source:
+                    source.execute("BEGIN")
                     print("Verified excerpts", verify(source, db))
             else:
                 db.row_factory = sqlite3.Row
