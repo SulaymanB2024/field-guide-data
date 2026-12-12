@@ -81,3 +81,9 @@ Use the private `source_records` view and keep capture ID, source URL, source SH
 | `yugo-ssid` | `yugo_room_option` | Verify all three URL identifiers. Preserve each bathroom and window option separately even when they share one lease identifier. |
 
 Price text and availability are historical observations. An annual lease label does not establish an annual or monthly payment. Missing payment period and payer scope stay unknown. Keep these records separate from public price and availability claims.
+
+## Verify staging integrity
+
+Run `python3 -B scripts/scraper_integrity.py` for a read-only check of the active warehouse or pass `--database /path/to/pipeline.sqlite` for a saved snapshot. It prints counts without URLs or source text. A shared extraction contributes one set of stored records and another observation for every capture containing it.
+
+The command exits nonzero on an empty warehouse, SQLite failure, inconsistent record metadata, broken source links, record-count drift, an invalid refresh target or a pending capture whose group already has a recorded deferral. Its checks cover internal consistency. They do not verify availability of offloaded originals or whether published facts remain current.
