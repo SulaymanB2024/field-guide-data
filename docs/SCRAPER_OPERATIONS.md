@@ -67,3 +67,17 @@ Run `python3 -B scripts/benchmark_scraper.py --pages 12 --rows 80` with the coll
 A new URL reuses a reviewed table only after a unique header match and a second read of the exact retained body. Extraction, header validation and selector validation share one parsed document for that capture. Incompatible layouts have separate issue IDs. The classifier can register only table evidence present in its own bounded brief. Oversized headers are skipped without hiding later tables. If no valid witness fits, the job goes to engineering without a model call.
 
 Deferral now updates the matching waiting captures and the issue in one transaction. The first service startup also reconciles old decisions where a missing-adapter issue is already deferred and its recorded action is `defer`. Errors, extracted records, unrelated groups, original files and host holds remain unchanged. A table deferral says nothing about the value of surrounding prose. For example, the [UT Law reader](SECTION_INDEX.md) recovers section details outside exam tables.
+
+## Leasing feed replay
+
+Run `python3 -B scripts/replay_leasing.py` with the collector interpreter for a read-only preview. The command checks missing-adapter engineering cases on the registered publishers, validates complete retained bytes and verifies any restoration destination. Add `--apply` to restore missing originals from exact SHA-256 matches and stage their observations. Neither operation requests publisher data or schedules refreshes. Run the preview again to confirm no eligible captures remain.
+
+Use the private `source_records` view and keep capture ID, source URL, source SHA, capture time, archive time, adapter version and source pointer together. Every record keeps its original JSON fields. An empty pointer refers to the entire JSON document.
+
+| Adapter | Records | How to read them |
+| --- | --- | --- |
+| `cms-floorplans` | `cms_floorplan` | Check the publisher property identifier. Read the displayed range with the pricing note. Zero numeric bounds and deposits can be placeholders. |
+| `wp-floorplans` | `wp_floorplan`, `wp_empty_collection` | One post can appear on the list, in several filtered responses and on its own. Compare publisher plus post ID before counting. An empty filtered response says nothing about vacancy. |
+| `yugo-ssid` | `yugo_room_option` | Verify all three URL identifiers. Preserve each bathroom and window option separately even when they share one lease identifier. |
+
+Price text and availability are historical observations. An annual lease label does not establish an annual or monthly payment. Missing payment period and payer scope stay unknown. Keep these records separate from public price and availability claims.

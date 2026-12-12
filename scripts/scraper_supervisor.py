@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 from scraper_service import BASE, PROJECT, STATE
 from scraper_acc import VERSION as ACC_VERSION, acc_records, acc_url
 from scraper_bulk import ipeds_cost, ipeds_cost_url
+from scraper_leasing import VERSION as LEASING_VERSION, endpoint as leasing_endpoint, leasing_records
 
 ADAPTER_ROOT = PROJECT / 'hard-extraction'
 LIMIT = 4 * 1024 * 1024
@@ -398,6 +399,9 @@ def extraction(d, row, raw, *, schedule_refresh=True):
     elif acc_url(original_url(row['url'])):
         name, version = 'acc-floorplans', ACC_VERSION
         parse = lambda: acc_records(raw, original_url(row['url']))
+    elif leasing_endpoint(original_url(row['url'])):
+        name, version = leasing_endpoint(original_url(row['url'])), LEASING_VERSION
+        parse = lambda: leasing_records(raw, original_url(row['url']))
     elif ipeds_cost_url(original_url(row['url'])):
         name = 'ipeds-cost'
         version = BULK_VERSION
