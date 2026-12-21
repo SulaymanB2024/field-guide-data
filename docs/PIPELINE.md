@@ -1,5 +1,7 @@
 # Field Guide data pipeline
 
+> **Historical documentation.** Collection and agent dispatch ended December 11, 2026. The commands below describe the retired system. Do not install or restart it. Use the [published snapshot](../README.md#start-here) for analysis.
+
 ## Layers
 
 | Layer | Location | Contents |

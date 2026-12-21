@@ -1,5 +1,7 @@
 # Worker Feed
 
+> **Historical documentation.** Collection and agent dispatch ended December 11, 2026. The commands below describe the retired system. Do not install or restart it. Use the [published snapshot](../../README.md#start-here) for analysis.
+
 Run `scraper-feed` or double-click `Collection Desk.command`. It follows all recently active Codex teams, live Claude sessions and configured collection jobs, including workers outside the original scraper team. New teams and descendants are discovered automatically. The default Codex window is four hours; completed turns remain visible as idle until they age out. Claude registrations must match a live process, and explicitly idle sessions stay idle.
 
 The full-width chronological stream of all workers opens first. A usage guide stays pinned to the bottom. Press `w` for the worker roster beside the stream on wide terminals, or the worker list on narrow terminals. The overview shows provider counts, activity states, confirmed published data coverage and current cloud collection totals. Written progress drives the stream; routine tool calls update activity indicators without flooding it.

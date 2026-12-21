@@ -1,5 +1,7 @@
 # Autonomous source pipeline
 
+> **Historical documentation.** Collection and agent dispatch ended December 11, 2026. The commands below describe the retired system. Do not install or restart it. Use the [published snapshot](../README.md#start-here) for analysis.
+
 The existing Mac service now runs the downloader and extraction supervisor together. Open [Worker Feed](http://127.0.0.1:8395) for queue progress, structured rows, source refresh contracts and agent decisions. Start and Stop control the combined service.
 
 ```mermaid
