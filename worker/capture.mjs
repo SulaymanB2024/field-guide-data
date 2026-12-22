@@ -68,7 +68,8 @@ function validAccFloorplans(bytes, url) {
 function outcome(response, body, source, didValidate) {
   if (response.status === 304) return didValidate ? 'unchanged' : 'unexpected_304';
   if (response.status === 429) return 'rate_limited';
-  if ([401, 403, 407, 451].includes(response.status)) return 'access_denied';
+  // Every request accepts */*, so 406 is a refusal and not a format mismatch.
+  if ([401, 403, 406, 407, 451].includes(response.status)) return 'access_denied';
   if (response.status === 404 || response.status === 410) return 'not_found';
   if (!response.ok) return 'http_error';
   if (response.status === 206) return 'partial_response';
@@ -176,6 +177,7 @@ export function nextDue(now, source, result, failures) {
   const raw = result.retryAfter;
   const retry = raw && /^\d+$/.test(raw) ? now + Number(raw) * 1000 : Date.parse(raw);
   const floor = ['access_denied', 'challenge', 'not_found'].includes(result.outcome) ? 1440 : 15;
-  const backoff = Math.max(floor, Math.min(1440, 15 * 2 ** Math.min(failures - 1, 7)));
+  // Doubles from 15 minutes, passes a day after eight failures and settles at one check a week.
+  const backoff = Math.max(floor, Math.min(7 * 1440, 15 * 2 ** Math.min(failures - 1, 10)));
   return Math.max(now + backoff * minute, Number.isFinite(retry) ? retry : 0);
 }

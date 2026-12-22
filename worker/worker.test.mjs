@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
 import approved from './approved-housing-sources.json' with {type: 'json'};
 import app from './worker.mjs';
-import {accFloorplanFormat, capture} from './capture.mjs';
+import {accFloorplanFormat, capture, nextDue} from './capture.mjs';
 import {extractPrices} from './prices.mjs';
 import {sources} from './sources.mjs';
 
@@ -212,6 +212,39 @@ test('private browser snapshot preserves bytes and source timestamp, public fact
   const archive = 'backfill?source=ut-bent-tree-unit-1&timestamp=20240209172912';
   const queued = await (await post(archive)).json();
   assert.equal((await (await post(archive)).json()).archive_job, queued.archive_job);
+});
+
+test('a site that answers 406 is treated as a refusal and is not asked again', async t => {
+  const {db, request, post} = fixture();
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async (url, {headers}) => {
+    attempts += 1;
+    assert.match(headers.get('Accept'), /\*\/\*/);
+    return new Response(null, {status: 406});
+  });
+  assert.equal((await (await post('run-now?source=ut-libcal')).json()).outcome, 'access_denied');
+  const current = (await (await request('/v1/status')).json()).sources.find(source => source.id === 'ut-libcal');
+  assert.equal(current.paused, true);
+  assert.equal(current.pause_reason, 'access_denied');
+  assert.equal(attempts, 1);
+
+  // The migration applies the same rule to sources whose latest recorded answer was already 406.
+  const migration = readFileSync(new URL('migrations/0004_pause_refusals.sql', import.meta.url), 'utf8');
+  const paused = () => db.prepare('SELECT paused FROM source_state WHERE id=?').get('ut-libcal').paused;
+  db.exec("UPDATE source_state SET paused=0, pause_reason=NULL WHERE id='ut-libcal'");
+  db.exec(migration);
+  assert.equal(paused(), 1);
+  db.exec("UPDATE source_state SET paused=0, pause_reason=NULL WHERE id='ut-libcal'; UPDATE runs SET http_status=200");
+  db.exec(migration);
+  assert.equal(paused(), 0);
+});
+
+test('a source that keeps failing settles at one check a week and a working one keeps its interval', () => {
+  const minutes = (outcome, failures) => nextDue(0, {minutes: 1440}, {outcome}, failures) / 60_000;
+  assert.deepEqual([1, 2, 8, 20].map(failures => minutes('http_error', failures)), [15, 30, 1920, 10_080]);
+  assert.equal(minutes('not_found', 1), 1440);
+  assert.equal(minutes('not_found', 20), 10_080);
+  assert.equal(minutes('captured', 0), 1440);
 });
 
 test('six due sources are checked in one scheduled tick, one initial request per host', async t => {
