@@ -108,3 +108,23 @@ AFTER INSERT ON enrolled_sources
 BEGIN
   UPDATE collector_state SET enrolled_count = enrolled_count + 1 WHERE id = 1;
 END;
+
+-- One row per stretch of checks that showed the same dollar amounts on a source page.
+CREATE TABLE IF NOT EXISTS price_sets (
+  id TEXT PRIMARY KEY,
+  source_id TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  first_seen INTEGER NOT NULL,
+  last_seen INTEGER NOT NULL,
+  superseded_at INTEGER,
+  confirmations INTEGER NOT NULL DEFAULT 1,
+  facts TEXT NOT NULL,
+  rents TEXT NOT NULL,
+  rent_count INTEGER NOT NULL,
+  parser INTEGER NOT NULL,
+  last_hash TEXT NOT NULL,
+  body_hash TEXT REFERENCES bodies(hash),
+  kept_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS current_price_set ON price_sets(source_id) WHERE superseded_at IS NULL;
+CREATE INDEX IF NOT EXISTS price_set_history ON price_sets(source_id, first_seen DESC);

@@ -1,6 +1,6 @@
 # Autonomous scraper lifecycle
 
-> **Collection retired · December 11, 2026 CT.** The Mac collectors and agent dispatch have stopped. The raw collector schedule is disabled in this revision. Keep the queue, holds, published data and private snapshots intact. The operating instructions below document the former setup. Do not reinstall or restart without a new owner decision.
+> **Mac system retired · December 11, 2026 CT.** The Mac collectors and agent dispatch have stopped. The separate [Cloudflare collector](worker/README.md) runs on its own schedule. Keep the queue, holds, published data and private snapshots intact. The operating instructions below document the former setup. Do not reinstall or restart without a new owner decision.
 
 Former dashboard at 127.0.0.1 on port 8395 is offline.
 

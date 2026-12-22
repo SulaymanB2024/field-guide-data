@@ -2,13 +2,14 @@
 
 Two College Station listings advertised $1,015 a month. At Park West that price was per person. At Eastgate it was the starting price for an apartment.
 
-This November 2026 snapshot contains **3,291 rent quotes for ten college towns** and a registry of 1,622 properties. Collection ended December 11, 2026. These are historical advertisements. Check the listing for current terms and availability.
+This November 2026 snapshot contains **3,291 rent quotes for ten college towns** and a registry of 1,622 properties. It was frozen on December 11, 2026. These are historical advertisements. Check the listing for current terms and availability.
 
 ## Start here
 
 - [Rent quotes with a separate unit column · CSV](data/quote-units.csv)
 - [Original quotes with source records · compressed CSV](data/tables/room_quotes.csv.gz)
 - [Property names, addresses and guide links · CSV](data/tables/places.csv)
+- [Rents advertised now · CSV](https://field-guide-raw-data.sulayman-bowles.workers.dev/v1/prices.csv), updated by the [cloud collector](worker/README.md)
 - [Snapshot dates and row counts](data/manifest.json) · [Original public datasets](data/raw/published/)
 
 | Data row | College Station property | Advertised amount | What the amount covers |
@@ -40,6 +41,13 @@ print(periods)
 
 Run `python3 scripts/quote_units.py` to reproduce the companion CSV offline. The script reads the original snapshot and makes no network requests.
 
+## Current rents
+
+A small Cloudflare Worker checks about 1,500 official property and university pages, most of them about once a day, and records when an advertised price changes. No person reviews these rents, so open the source page before relying on one. Each row gives its source page and the dates the price was first and last seen. A blank cadence, unit or bedroom count means the page did not state it beside the price.
+
+- One campus: add `?campus=utaustin` to the CSV address
+- One property's price history: `/v1/prices?source=<source_id>&history=1`
+
 ## Campuses
 
 UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, UConn Storrs, UIUC and UCLA.
@@ -48,4 +56,4 @@ UT Austin, Texas A&M, Texas Tech, Texas State, UNT, UCF, Purdue West Lafayette, 
 
 University publications, property operators and listing services supplied the underlying information. See the original records for source URLs and observation dates. [Data attribution and licensing](DATA_LICENSE.md) covers the compilation and source material. Code is [MIT licensed](LICENSE).
 
-[Pipeline notes](docs/PIPELINE.md) describe the historical collection process. Collection and agent dispatch remain retired.
+[Collector notes](worker/README.md) describe the running Cloudflare Worker. [Pipeline notes](docs/PIPELINE.md) describe the earlier Mac system, which is retired.

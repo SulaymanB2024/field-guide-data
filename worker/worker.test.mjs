@@ -5,6 +5,7 @@ import test from 'node:test';
 import approved from './approved-housing-sources.json' with {type: 'json'};
 import app from './worker.mjs';
 import {accFloorplanFormat, capture} from './capture.mjs';
+import {extractPrices} from './prices.mjs';
 import {sources} from './sources.mjs';
 
 const token = 'f'.repeat(48);
@@ -289,4 +290,112 @@ test('native housing validates the full response and matching list without trust
   for (const bad of ['{"FloorplanListID":526,"Terms":[]}', '{"FloorplanListID":402,"Terms":[{}]}', '{"FloorplanListID":402']) {
     assert.equal((await run(bad)).outcome, 'unexpected_format');
   }
+});
+
+test('price extraction keeps amount, cadence, unit and bedrooms separate and leaves the unstated null', () => {
+  const read = html => extractPrices(html).facts.map(({kind, min, max, cadence, per, bedrooms}) => [kind, min, max, cadence, per, bedrooms]);
+  assert.deepEqual(read('<h2>2 Bed | 2 Bath</h2><p>Starting at <b>$1,099</b>&nbsp;/ month per bed</p>'), [['rent', 1099, null, 'month', 'bed', 2]]);
+  assert.deepEqual(read('<p>Studio from $1,450 - $1,600</p>'), [['rent', 1450, 1600, null, null, 0]]);
+  assert.deepEqual(read('RENT $1,800 Square Feet 950 BED / BATH 4 bd / 3.5 ba'), [['rent', 1800, null, null, null, 4]]);
+  assert.deepEqual(read('Application Fee: $50 Security Deposit: $500 Pet rent is $20 per month Covered parking $75/month'),
+    [['fee', 50, null, null, null, null], ['deposit', 500, null, null, null, null], ['pet', 20, null, 'month', null, null],
+      ['parking', 75, null, 'month', null, null]]);
+  assert.deepEqual(read('<li>Rent under $900/month</li>').map(([kind]) => kind), ['other']);
+  assert.deepEqual(read('$500 Monthly Rent Credit').map(([kind]) => kind), ['offer']);
+  assert.deepEqual(extractPrices('Total Monthly Leasing Price $1,020 /month Base Rent $995').facts.map(fact => [fact.min, fact.basis]), [[1020, 'total'], [995, 'base']]);
+  assert.deepEqual(read('<script>var fee = "$400 rent"</script><p>Call for rates</p>'), []);
+  const scripted = price => extractPrices(`<script>{"minRent":"${price}"}</script>`);
+  assert.deepEqual(scripted(900).facts, []);
+  assert.notEqual(scripted(900).signature, scripted(950).signature);
+});
+
+const pricedPage = (rent, note = '') => `<html><p>2 bed 2 bath Starting at $${rent} / month</p><p>${note}</p></html>`;
+const page = (body, etag) => () => new Response(body, {headers: {'Content-Type': 'text/html', ...(etag ? {ETag: etag} : {})}});
+
+// Runs one source through successive responses, letting host pacing expire between checks.
+async function observe(t, {db, post}, responses) {
+  const source = approved.find(entry => entry.format !== accFloorplanFormat && !entry.publicData);
+  const registered = await post('register', {body: JSON.stringify([source]), headers: {'Content-Type': 'application/json'}});
+  assert.equal(registered.status, 200);
+  const sent = [];
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  for (const response of responses) {
+    globalThis.fetch = async (url, options) => {
+      sent.push(new Headers(options.headers).get('If-None-Match'));
+      return response();
+    };
+    db.exec('UPDATE host_pacing SET next_due=0');
+    const result = await post('run-now?source=' + source.id);
+    assert.equal(result.status, 200, await result.clone().text());
+  }
+  return {source, sent, runs: db.prepare('SELECT outcome, detail, body_hash, captured_bytes FROM runs ORDER BY rowid').all(),
+    sets: db.prepare('SELECT * FROM price_sets ORDER BY rowid').all()};
+}
+
+test('a page is stored again only when its amounts change, and every check still extends the price record', async t => {
+  const setup = fixture();
+  const {db, request} = setup;
+  const {source, sent, runs, sets} = await observe(t, setup, [
+    page(pricedPage('1,000', 'first'), '"a"'), page(pricedPage('1,000', 'reworded'), '"b"'),
+    () => new Response(null, {status: 304}), page(pricedPage('1,050', 'third'), '"c"'),
+  ]);
+  assert.deepEqual(runs.map(run => run.outcome), ['captured', 'captured', 'unchanged', 'captured']);
+  assert.deepEqual(sent, [null, '"a"', '"b"', '"b"']);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM bodies').get().count, 2);
+  assert.ok(runs[0].body_hash && runs[3].body_hash);
+  assert.equal(runs[1].body_hash, null);
+  assert.match(runs[1].detail, /^body_not_kept sha256:[0-9a-f]{64}$/);
+  assert.equal(runs[2].body_hash, null, 'a 304 must not claim the older stored page is what the source still serves');
+  assert.equal(runs[2].detail, runs[1].detail);
+  assert.equal(sets.length, 2);
+  assert.equal(sets[0].confirmations, 3);
+  assert.ok(sets[0].superseded_at >= sets[0].last_seen);
+  assert.equal(sets[1].superseded_at, null);
+
+  const current = await (await request('/v1/prices?source=' + source.id)).json();
+  assert.equal(current.prices.length, 1);
+  assert.deepEqual(current.prices[0].rents, [{min: 1050, max: null, cadence: 'month', per: null, bedrooms: 2, basis: null}]);
+  assert.equal(current.prices[0].source_url, source.url);
+  const past = await (await request('/v1/prices?history=1&source=' + source.id)).json();
+  assert.deepEqual(past.prices.map(entry => entry.rents[0].min).sort(), [1000, 1050]);
+  const csv = await (await request('/v1/prices.csv?campus=' + (source.campuses ?? [source.campus])[0])).text();
+  assert.equal(csv.trim().split('\n').length, 2);
+  assert.match(csv, /,1050,,USD,month,,2,/);
+  assert.doesNotMatch(JSON.stringify([current, past]) + csv, /Starting at|third/, 'page text stays private');
+  assert.equal((await request('/v1/prices?history=1')).status, 400);
+  assert.equal((await request('/v1/prices?source=unknown')).status, 404);
+  assert.equal((await request('/v1/prices?campus=a%27b')).status, 400);
+});
+
+test('a full body store never stops collection or price history', async t => {
+  const setup = fixture();
+  setup.db.exec('UPDATE collector_state SET unique_bytes=2000000000');
+  const {runs, sets} = await observe(t, setup, [page(pricedPage('1,000')), page(pricedPage('1,050'))]);
+  assert.deepEqual(runs.map(run => [run.outcome, run.body_hash]), [['captured', null], ['captured', null]]);
+  assert.deepEqual(sets.map(set => JSON.parse(set.rents)[0].min), [1000, 1050]);
+  assert.equal(setup.db.prepare('SELECT COUNT(*) AS count FROM bodies').get().count, 0);
+  const {collector} = await (await setup.request('/v1/status')).json();
+  assert.equal(collector.storage_full, true);
+  assert.ok(collector.last_usable_at > 0);
+});
+
+test('a page cut short by the daily budget does not register as a price change', async t => {
+  const setup = fixture();
+  const long = pricedPage('1,000') + ' '.repeat(20_000) + '<p>Rent $1,400</p>';
+  const first = await observe(t, setup, [page(long)]);
+  setup.db.exec('UPDATE daily_usage SET captured_bytes=(SELECT captured_bytes_per_day FROM collector_state) - 10000');
+  const second = await observe(t, setup, [page(long)]);
+  assert.equal(second.runs[1].outcome, 'partial');
+  assert.equal(second.sets.length, 1);
+  assert.equal(second.sets[0].confirmations, first.sets[0].confirmations);
+});
+
+test('the migration builds the same price table as a fresh install', () => {
+  const migration = readFileSync(new URL('migrations/0002_price_sets.sql', import.meta.url), 'utf8');
+  const table = migration.slice(0, migration.indexOf('-- Pages on our own guides'));
+  assert.ok(table.includes('CREATE TABLE IF NOT EXISTS price_sets') && scheme.includes(table.trim()));
+  const db = new DatabaseSync(':memory:');
+  db.exec(scheme);
+  db.exec(migration);
 });

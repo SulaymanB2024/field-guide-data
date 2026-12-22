@@ -1,4 +1,5 @@
-import {accFloorplanFormat, boundedBody, capture, hashBytes, nextDue, originHost} from './capture.mjs';
+import {accFloorplanFormat, boundedBody, capture, hashBytes, nextDue, originHost, responseLimit} from './capture.mjs';
+import {priceParser, publicRent, readPrices} from './prices.mjs';
 import {sourceIndex, sources} from './sources.mjs';
 import approvedSources from './approved-housing-sources.json' with {type: 'json'};
 
@@ -6,7 +7,10 @@ const approvedIndex = new Map(approvedSources.map(source => [source.id, source])
 const priorityHousingIds = approvedSources.filter(source => source.format === accFloorplanFormat).map(source => source.id);
 const priorityHousingParams = priorityHousingIds.map(() => '?').join(', ');
 
-const storageLimit = 250_000_000;
+// The account's plan includes 5 GB of D1 across every database. This collector may use 2 GB of it for page bodies.
+// When that is full, bodies stop and price history continues.
+const storageLimit = 2_000_000_000;
+const bodyRefresh = 60 * 86_400_000;
 const budgetCaps = {
   origin_requests_per_day: [1, 2400],
   captured_bytes_per_day: [8192, 192_000_000],
@@ -68,7 +72,8 @@ async function getBudget(db, utcDay) {
     FROM collector_state
     LEFT JOIN daily_usage ON utc_day=? WHERE id=1`, utcDay);
   return {
-    bytes: Math.min(storageLimit - row.unique_bytes, row.captured_bytes_per_day - row.captured_bytes),
+    bytes: row.captured_bytes_per_day - row.captured_bytes,
+    storage: Math.max(0, storageLimit - row.unique_bytes),
     requests: row.origin_requests_per_day - row.origin_requests,
     requestLimit: row.origin_requests_per_day,
   };
@@ -88,19 +93,63 @@ async function admitRequest(db, utcDay, hostname, sameChain, limit) {
   return Boolean(admitted);
 }
 
-async function record(db, source, state, result, job, mode, started, utcDay) {
+// One price_sets row covers a run of checks that showed the same amounts. A new row starts when the amounts change.
+async function trackPrices(db, source, result, id, finished) {
+  const current = await first(db, 'SELECT * FROM price_sets WHERE source_id=? AND superseded_at IS NULL', source.id);
+  if (result.outcome === 'unchanged') {
+    if (current && current.last_hash !== result.bodyHash) {
+      result.bodyHash = null;
+      result.detail = 'body_not_kept sha256:' + current.last_hash;
+    }
+    return {keep: false, statements: () => current ? [sql(db, `UPDATE price_sets SET last_seen=?, confirmations=confirmations+1
+      WHERE id=?`, finished, current.id)] : []};
+  }
+  const {facts, signature} = await readPrices(result);
+  const changed = current?.signature !== signature;
+  const due = !current?.body_hash || finished - current.kept_at > bodyRefresh;
+  const rents = facts.flatMap(publicRent);
+  const values = [JSON.stringify(facts), JSON.stringify(rents), rents.length, priceParser, result.bodyHash];
+  return {
+    keep: changed || due || result.downloadAllowed,
+    statements: kept => changed ? [
+      ...(current ? [sql(db, 'UPDATE price_sets SET superseded_at=? WHERE id=?', finished, current.id)] : []),
+      sql(db, `INSERT INTO price_sets(facts, rents, rent_count, parser, last_hash, id, source_id, signature,
+        first_seen, last_seen, body_hash, kept_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...values, id, source.id, signature, finished, finished, kept ? result.bodyHash : null, kept ? finished : null),
+    ] : [
+      sql(db, `UPDATE price_sets SET facts=?, rents=?, rent_count=?, parser=?, last_hash=?, last_seen=?,
+        confirmations=confirmations+1, body_hash=COALESCE(?, body_hash), kept_at=COALESCE(?, kept_at) WHERE id=?`,
+      ...values, finished, kept ? result.bodyHash : null, kept ? finished : null, current.id),
+    ],
+  };
+}
+
+async function record(db, source, state, result, job, mode, started, utcDay, storage) {
   const id = crypto.randomUUID();
   const finished = Date.now();
   const statements = [];
+  const isLive = !job && mode !== 'import';
+  // A page cut at the fixed response limit is comparable from day to day. One cut short by an error or the daily budget is not.
+  const usable = ['captured', 'unchanged'].includes(result.outcome) ||
+    (result.outcome === 'partial' && result.bytes.length === responseLimit);
+  const prices = isLive && usable ? await trackPrices(db, source, result, id, finished) : null;
+  let kept = false;
   if (result.bytes?.length) {
     const existing = await first(db, 'SELECT hash FROM bodies WHERE hash=?', result.bodyHash);
-    if (!existing) {
+    kept = Boolean(existing);
+    if (!existing && (isLive ? prices?.keep : true)) {
       const plain = result.bytes.buffer;
       const zipped = await new Response(new Blob([plain]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
       const useGzip = zipped.byteLength < plain.byteLength;
       const payload = useGzip ? zipped : plain;
-      statements.push(sql(db, 'INSERT INTO bodies(hash, data, byte_count, storage_bytes, encoding) VALUES (?, ?, ?, ?, ?)',
+      kept = payload.byteLength <= storage;
+      if (kept) statements.push(sql(db, 'INSERT INTO bodies(hash, data, byte_count, storage_bytes, encoding) VALUES (?, ?, ?, ?, ?)',
         result.bodyHash, payload, plain.byteLength, payload.byteLength, useGzip ? 'gzip' : 'identity'));
+    }
+    if (!kept) {
+      result.detail = [result.detail, 'body_not_kept sha256:' + result.bodyHash].filter(Boolean).join('; ');
+      result.bodyHash = null;
+      result.downloadAllowed = false;
     }
     statements.push(sql(db, `INSERT INTO daily_usage(utc_day, captured_bytes) VALUES (?, ?)
       ON CONFLICT(utc_day) DO UPDATE SET captured_bytes=captured_bytes+excluded.captured_bytes`,
@@ -117,6 +166,7 @@ async function record(db, source, state, result, job, mode, started, utcDay) {
   result.lastModified ?? null, result.originDate ?? null, result.archiveTime ?? null, result.retryAfter ?? null,
   result.contentLength ?? null, result.contentRange ?? null, result.bodyHash ?? null, result.bytes?.length ?? 0, Number(Boolean(result.complete)),
   Number(Boolean(result.downloadAllowed)), JSON.stringify(result.redirects)));
+  if (prices) statements.push(...prices.statements(kept));
   if (job) {
     if (result.outcome !== 'deferred') statements.push(sql(db, 'UPDATE jobs SET finished_run=? WHERE id=?', id, job.id));
   } else if (mode !== 'import') {
@@ -129,7 +179,7 @@ async function record(db, source, state, result, job, mode, started, utcDay) {
       last_outcome=?, consecutive_failures=?, good_capture=?, active_url=?, etag=?, last_modified=?,
       paused=?, pause_reason=? WHERE id=?`,
     nextDue(finished, source, result, failures), started, success ? finished : (state.last_success ?? null),
-    result.outcome, failures, replaced ? result.bodyHash : (state.good_capture ?? null),
+    result.outcome, failures, replaced && kept ? result.bodyHash : (state.good_capture ?? null),
     replaced ? result.finalUrl : (state.active_url ?? null), replaced ? result.etag : (state.etag ?? null),
     replaced ? result.lastModified : (state.last_modified ?? null), Number(blocked || Boolean(state.paused)),
     state.pause_reason ?? (blocked ? result.outcome : null), source.id));
@@ -157,7 +207,7 @@ async function collect(db, source, state, mode, job, tickRequests) {
       return allowed;
     },
   });
-  return record(db, source, state, result, job, mode, now, utcDay);
+  return record(db, source, state, result, job, mode, now, utcDay, budget.storage);
 }
 
 const lookupSource = id => sourceIndex.get(id) ?? approvedIndex.get(id);
@@ -225,7 +275,7 @@ async function status(db, url) {
   const limit = url.searchParams.has('limit') ? listLimit(url.searchParams.get('limit')) : 100;
   const fixed = sources.filter(source => source.id > after);
   const fixedIds = fixed.map(source => source.id);
-  const [states, enrollment, metrics, usage, backlog] = await db.batch([
+  const [states, enrollment, metrics, usage, backlog, freshness, priceCounts] = await db.batch([
     sql(db, `SELECT ${stateColumns} FROM source_state
       WHERE id IN (${fixedIds.map(() => '?').join(', ')})`, ...fixedIds),
     sql(db, `SELECT source_state.* FROM enrolled_sources INNER JOIN source_state USING (id)
@@ -233,6 +283,9 @@ async function status(db, url) {
     sql(db, 'SELECT * FROM collector_state WHERE id=1'),
     sql(db, 'SELECT utc_day, origin_requests, captured_bytes FROM daily_usage WHERE utc_day=?', utcDay),
     sql(db, 'SELECT COUNT(*) AS queued FROM jobs WHERE finished_run IS NULL'),
+    sql(db, `SELECT MAX(last_success) AS last_usable_at, SUM(paused=0) AS active, SUM(paused) AS paused FROM source_state`),
+    sql(db, `SELECT COUNT(*) AS price_sets, SUM(superseded_at IS NULL) AS sources_read,
+      SUM(superseded_at IS NULL AND rent_count>0) AS sources_with_rent FROM price_sets`),
   ]);
   const stateMap = new Map([...states.results, ...enrollment.results].map(state => [state.id, state]));
   const joined = [...fixed, ...enrollment.results.map(state => approvedIndex.get(state.id)).filter(Boolean)]
@@ -240,6 +293,8 @@ async function status(db, url) {
   const page = joined.slice(0, limit);
   const {last_tick_at, last_tick_finished, ticks, unique_bytes, enrolled_count,
     origin_requests_per_day, captured_bytes_per_day, sources_per_tick} = metrics.results[0];
+  const {last_usable_at, active, paused} = freshness.results[0];
+  const isCollecting = Date.now() - (last_tick_at ?? 0) < 3_600_000 && Date.now() - (last_usable_at ?? 0) < 86_400_000;
   return json({
     sources: page.map(({id, campus, campuses, family, publisher, url, format, minutes, property_ids}) => {
       const state = stateMap.get(id);
@@ -249,7 +304,9 @@ async function status(db, url) {
         consecutive_failures: state?.consecutive_failures ?? 0, latest_body_hash: state?.good_capture ?? null};
     }),
     next_after: joined.length > limit ? page.at(-1).id : null,
-    collector: {last_tick_at, last_tick_finished, ticks, unique_bytes, enrolled_count},
+    collector: {is_collecting: isCollecting, last_usable_at, last_tick_at, last_tick_finished, ticks, unique_bytes,
+      storage_full: storageLimit - unique_bytes < minimumCaptureBudget, enrolled_count, active_sources: active, paused_sources: paused},
+    prices: priceCounts.results[0],
     core_sources: sources.length,
     approved_additional_sources: approvedSources.length,
     daily_usage: usage.results[0] ?? {utc_day: utcDay, origin_requests: 0, captured_bytes: 0},
@@ -296,6 +353,49 @@ async function history(db, url, dataOnly = false) {
   if (dataOnly) return json({data: page.map(row => ({...row, download_url: '/v1/data/' + row.id})),
     next_before: nextBefore}, 200, true);
   return json({runs: page, next_before: nextBefore}, 200, true);
+}
+
+const iso = time => time ? new Date(time).toISOString() : null;
+const csvCell = value => /[",\n]/.test(value ?? '') ? `"${String(value).replaceAll('"', '""')}"` : value ?? '';
+const campusesOf = source => source.campuses ?? [source.campus];
+
+// Advertised rents read automatically from each source page. Without `history` only the latest set per source is returned.
+async function prices(db, url, isCsv) {
+  const sourceId = url.searchParams.get('source');
+  const campus = url.searchParams.get('campus');
+  const after = url.searchParams.get('after') ?? '';
+  const isHistory = url.searchParams.get('history') === '1';
+  if (sourceId && !lookupSource(sourceId)) return json({error: 'unknown_source'}, 404);
+  if (campus && !/^[a-z0-9-]{1,40}$/.test(campus)) return json({error: 'invalid_campus'}, 400);
+  if (after && !/^[a-z0-9-]{1,96}$/.test(after)) return json({error: 'invalid_after'}, 400);
+  if (isHistory && !sourceId) return json({error: 'history_requires_source'}, 400);
+  const fields = 'source_id, first_seen, last_seen, superseded_at, confirmations, rents';
+  const rows = isHistory
+    ? await all(db, `SELECT ${fields} FROM price_sets WHERE source_id=? ORDER BY first_seen DESC LIMIT 500`, sourceId)
+    : await all(db, `SELECT ${fields} FROM price_sets WHERE superseded_at IS NULL AND rent_count>0
+      AND source_id>? AND (source_id=? OR ? IS NULL) ORDER BY source_id`, after, sourceId, sourceId);
+  const matches = rows.map(row => ({row, source: lookupSource(row.source_id)}))
+    .filter(({source}) => source && (!campus || campusesOf(source).includes(campus)));
+  if (isCsv) {
+    const lines = ['source_id,campuses,property_ids,source_url,amount_min,amount_max,currency,cadence,per,bedrooms,basis,first_seen,last_seen,superseded_at'];
+    for (const {row, source} of matches) {
+      for (const rent of JSON.parse(row.rents)) {
+        lines.push([source.id, campusesOf(source).join(' '), source.property_ids?.join(' '), source.url, rent.min, rent.max, 'USD',
+          rent.cadence, rent.per, rent.bedrooms, rent.basis, iso(row.first_seen), iso(row.last_seen), iso(row.superseded_at)].map(csvCell).join(','));
+      }
+    }
+    return new Response(lines.join('\n') + '\n', {headers: {'Content-Type': 'text/csv; charset=utf-8',
+      'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff'}});
+  }
+  const limit = isHistory ? 500 : url.searchParams.has('limit') ? listLimit(url.searchParams.get('limit')) : 100;
+  const page = matches.slice(0, limit);
+  return json({
+    method: 'Read automatically from the page at source_url and not reviewed by a person. Null means the page did not state it beside the amount.',
+    prices: page.map(({row, source}) => ({source_id: source.id, campuses: campusesOf(source), property_ids: source.property_ids ?? [],
+      source_url: source.url, first_seen: iso(row.first_seen), last_seen: iso(row.last_seen), superseded_at: iso(row.superseded_at),
+      checks: row.confirmations, currency: 'USD', rents: JSON.parse(row.rents)})),
+    next_after: matches.length > limit ? page.at(-1).source.id : null,
+  }, 200, true);
 }
 
 async function download(db, id, publicData) {
@@ -392,8 +492,9 @@ async function importCapture(request, db, source, params) {
   const result = await withLease(db, async now => {
     const utcDay = today(now);
     const budget = await getBudget(db, utcDay);
-    if (budget.bytes <= 0) return {skipped: 'limit_reached'};
-    const {bytes, complete} = await boundedBody(request, Math.min(1_500_000, budget.bytes));
+    const room = Math.min(budget.bytes, budget.storage);
+    if (room <= 0) return {skipped: 'limit_reached'};
+    const {bytes, complete} = await boundedBody(request, Math.min(1_500_000, room));
     if (!complete) return {error: 'upload_exceeds_byte_limit'};
     if (bytes.length === 0) return {error: 'body_required'};
     if (isPublic) {
@@ -413,7 +514,7 @@ async function importCapture(request, db, source, params) {
       requestedUrl: source.url, finalUrl: evidenceUrl, redirects: [], sourceMethod: method, observedAt, archiveTime,
       contentType, httpStatus, outcome: incomplete ? 'partial_import' : 'imported', complete: !incomplete,
       downloadAllowed: isPublic, bytes, bodyHash: await hashBytes(bytes),
-    }, null, 'import', now, utcDay);
+    }, null, 'import', now, utcDay, budget.storage);
   });
   return json(result, result.busy ? 409 : result.error ? 400 : result.skipped ? 429 : 201);
 }
@@ -501,6 +602,8 @@ export default {
       if (url.pathname === '/' || url.pathname === '/v1/status') return await status(env.RAW, url);
       if (url.pathname === '/v1/runs') return await history(env.RAW, url);
       if (url.pathname === '/v1/data') return await history(env.RAW, url, true);
+      if (url.pathname === '/v1/prices') return await prices(env.RAW, url);
+      if (url.pathname === '/v1/prices.csv') return await prices(env.RAW, url, true);
       if (url.pathname.startsWith('/v1/data/') && dataId.test(url.pathname.slice(9))) {
         return await download(env.RAW, url.pathname.slice(9), true);
       }

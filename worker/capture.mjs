@@ -1,4 +1,4 @@
-const responseLimit = 1_500_000;
+export const responseLimit = 1_500_000;
 const requestTimeLimit = 12_000;
 export const originHost = hostname => hostname.replace(/^www\./, '');
 export const accFloorplanFormat = 'json-acc-floorplans';

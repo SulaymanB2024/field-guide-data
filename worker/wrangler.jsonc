@@ -11,7 +11,7 @@
     "logs": {"enabled": true, "head_sampling_rate": 0.05},
     "traces": {"enabled": true, "head_sampling_rate": 0.01}
   },
-  "triggers": {"crons": []},
+  "triggers": {"crons": ["*/5 * * * *"]},
   "d1_databases": [
     {
       "binding": "RAW",

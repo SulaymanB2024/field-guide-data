@@ -1,8 +1,8 @@
 # Field Guide raw collector
 
-> **Collection retired · December 11, 2026 CT.** The Mac collectors and agent dispatch have stopped. The raw collector schedule is disabled in this revision. Keep the queue, holds, published data and private snapshots intact. The operating instructions below document the former setup. Do not reinstall or restart without a new owner decision.
+> **Running on its own since December 22, 2026 CT.** The owner asked for this Worker to resume. It needs no Mac and no agent session. The Mac collectors and agent dispatch retired on December 11 and stay off.
 
-The native-list priority update remains unreleased. Changing the collection schedule leaves the deployed code, database and read routes intact.
+The collector had stopped storing pages on December 8, when it reached its own 250 MB ceiling. The ceiling is now 2 GB, pages are kept only when their prices change, and a full store no longer stops collection.
 
 The scheduled Cloudflare Worker gives the guide network a shared acquisition queue and a dated audit trail. The Worker and its D1 database are named `field-guide-raw-data`. The existing Campus Streams Worker, routes and database operate separately.
 
@@ -13,14 +13,26 @@ The scheduled Cloudflare Worker gives the guide network a shared acquisition que
 | `/v1/status` | Registry, expected cadence, next due time, pause reason, last usable response, UTC-day traffic, and actual cron ticks. Paginate with `limit` and `after`. |
 | `/v1/runs` | Immutable attempts, response and capture details, plus the SHA-256 of the retained bytes. Filter by `source` and `mode`, and paginate with `limit` and `before`. |
 | `/v1/data` | Downloadable JSON and CSV observations with the same filters. Follow each entry's `download_url`. |
+| `/v1/prices` | Advertised rents on each source page, with the dates they were first and last seen. Filter by `campus` or `source`, and paginate with `limit` and `after`. Add `history=1` with a `source` for earlier prices. |
+| `/v1/prices.csv` | The same rents, one per row, for every source or one `campus`. |
+
+In `/v1/status`, `collector.is_collecting` is true when the schedule ran within the past hour and a source gave a usable response within the past day. `storage_full` reports whether the body ceiling is reached.
 
 Timestamps in API output are Unix milliseconds UTC. The scheduled handler records separately from manual runs. A `304` run points to the existing body hash. A partial response keeps the exact prefix, content-range if supplied, byte count and outcome. HTTP error bodies, HTML, PDFs, and unreviewed browser/archive bodies stay in authenticated storage. The public data route serves configured machine-readable feeds and factual JSON/CSV imports deliberately marked for publication.
 
 The pinned sources include UT Austin and Texas A&M official housing rates and policies, Texas A&M AggieSearch, AppFolio listing feeds and selected exact units, and university library-hour feeds. The approved bulk registry is generated from existing property identifiers and official source links. Enrollment makes a source eligible for collection. Its own check result shows whether the source responded and usable bytes were kept.
 
-The prepared update prioritizes American Campus Communities floor-plan lists for The Block, Callaway House, Callaway Villas, Campus Edge on Pierce, and Plaza on University over bulk housing URLs when due. Each list carries the publisher's term and floor-plan attributes, including quoted ranges where supplied. These sources require a complete JSON response with the matching list ID and are kept in authenticated storage. The update checks the whole list every six hours by default so it can validate the native structure, and stores each distinct body only once.
+The collector prioritizes American Campus Communities floor-plan lists for The Block, Callaway House, Callaway Villas, Campus Edge on Pierce, and Plaza on University over bulk housing URLs when due. Each list carries the publisher's term and floor-plan attributes, including quoted ranges where supplied. These sources require a complete JSON response with the matching list ID and are kept in authenticated storage. It checks the whole list every six hours by default so it can validate the native structure.
 
-The old Meadowbrook Gardens source pointed to a nursery in New Milford, Connecticut. It was paused in production on November 30. The prepared registry and seed generator use the apartment operator at `www.meadowbrookapt.com`, 120 North Frontage Road, Mansfield Center. The replacement becomes eligible after the registry update is deployed and enrolled.
+The old Meadowbrook Gardens source pointed to a nursery in New Milford, Connecticut. It was paused in production on November 30. The registry and seed generator use the apartment operator at `www.meadowbrookapt.com`, 120 North Frontage Road, Mansfield Center.
+
+## Price history
+
+`prices.mjs` reads the dollar amounts out of every usable page. One `price_sets` row covers a run of checks that showed the same amounts. A check that finds the same amounts moves `last_seen` forward, and a change closes that row and opens a new one. Rents are read automatically and no person reviews them. Cadence, unit, bedrooms and base or total stay null unless the page stated them beside the amount. Deposits, fees, offers and the surrounding text stay in the private `facts` column.
+
+A page body is kept on the first check, when its amounts change, and when the last kept body is over 60 days old. Configured public feeds keep every distinct body. Other checks record the page's SHA-256 as `body_not_kept sha256:<hash>` in the run's `detail`. This uses about 3.6 MB a day, measured on the captures from November 30 to December 8.
+
+Raise `priceParser` when the extraction rules change, so rows show which version read them.
 
 ## Operate the queue
 
@@ -44,7 +56,7 @@ node operator.mjs "$collector_url" import ut-bent-tree-unit-1 observed.html brow
 node operator.mjs "$collector_url" import-manifest captures.json
 ```
 
-The five-minute cron checks up to six due sources and reserves capacity for the pinned feeds. A source's check interval can range from 15 minutes to 30 days. The oldest due sources receive the available slots, with one initial fetch per hostname per tick and one minute of spacing per hostname across invocations. The collector honors Retry-After and pauses a source that returns a challenge or access denial. The default UTC-day ceilings are 1,200 origin requests and 128 MB of captured bytes. Redirect hops count toward the daily ceiling and a 12-request limit per tick. Authorized operators can change daily request and byte ceilings and the number of sources per tick within the configured bounds, for example `node operator.mjs "$collector_url" budgets origin_requests_per_day=1000 captured_bytes_per_day=96000000 sources_per_tick=5`. Individual captures keep up to 1.5 MB. The database stops acquiring new bodies at a 250 MB compressed-body ceiling. Identical captures reuse one stored body. Large enrollment waves can take multiple days to reach their first check.
+The five-minute cron checks up to six due sources and reserves capacity for the pinned feeds. A source's check interval can range from 15 minutes to 30 days. The oldest due sources receive the available slots, with one initial fetch per hostname per tick and one minute of spacing per hostname across invocations. The collector honors Retry-After and pauses a source that returns a challenge or access denial. The default UTC-day ceilings are 1,200 origin requests and 128 MB of captured bytes. Redirect hops count toward the daily ceiling and a 12-request limit per tick. Authorized operators can change daily request and byte ceilings and the number of sources per tick within the configured bounds, for example `node operator.mjs "$collector_url" budgets origin_requests_per_day=1000 captured_bytes_per_day=96000000 sources_per_tick=5`. Individual captures keep up to 1.5 MB. The database keeps up to 2 GB of compressed bodies, inside the 5 GB the account's plan includes. At that ceiling it stops keeping bodies and carries on checking prices. Identical captures reuse one stored body. Large enrollment waves can take multiple days to reach their first check.
 
 ## Release and validate
 
@@ -58,4 +70,4 @@ node --test worker.test.mjs
 "$wrangler_bin" secret put COLLECTOR_ADMIN_TOKEN --config wrangler.jsonc
 ```
 
-The schema command is for initial provisioning. Subsequent schema changes should use a versioned migration. Check the live status plus a run with mode `scheduled` after the cron fires. Check that anonymous admin access returns `401` and that a public data download matches its SHA-256.
+The schema command is for initial provisioning. Later schema changes are in `migrations/`; run each new file once with the same `d1 execute` command, before deploying the code that needs it. Check the live status plus a run with mode `scheduled` after the cron fires. Check that anonymous admin access returns `401` and that a public data download matches its SHA-256.
