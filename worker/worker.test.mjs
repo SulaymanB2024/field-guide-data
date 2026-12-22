@@ -391,11 +391,49 @@ test('a page cut short by the daily budget does not register as a price change',
   assert.equal(second.sets[0].confirmations, first.sets[0].confirmations);
 });
 
-test('the migration builds the same price table as a fresh install', () => {
-  const migration = readFileSync(new URL('migrations/0002_price_sets.sql', import.meta.url), 'utf8');
-  const table = migration.slice(0, migration.indexOf('-- Pages on our own guides'));
-  assert.ok(table.includes('CREATE TABLE IF NOT EXISTS price_sets') && scheme.includes(table.trim()));
-  const db = new DatabaseSync(':memory:');
-  db.exec(scheme);
-  db.exec(migration);
+test('the migrations build the same price table as a fresh install', () => {
+  const migrated = new DatabaseSync(':memory:');
+  migrated.exec(scheme.slice(0, scheme.indexOf('-- One row per stretch of checks')));
+  for (const name of ['0002_price_sets', '0003_page_addresses']) {
+    migrated.exec(readFileSync(new URL(`migrations/${name}.sql`, import.meta.url), 'utf8'));
+  }
+  const fresh = new DatabaseSync(':memory:');
+  fresh.exec(scheme);
+  for (const query of ['PRAGMA table_info(price_sets)', "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='price_sets' ORDER BY name"]) {
+    assert.deepEqual(migrated.prepare(query).all(), fresh.prepare(query).all());
+  }
+  assert.equal(migrated.prepare('PRAGMA table_info(price_sets)').all().length, 15);
+});
+
+test('search filters, move-in offers, deposits and add-ons are not published as rent', () => {
+  const rents = text => extractPrices(text).facts.filter(fact => fact.kind === 'rent').map(fact => fact.min);
+  assert.deepEqual(rents('Bedrooms Price Range No Min. $500 $600 $700 $800 $900 No Max $600 $700 $800 $900 View Details RENT $1,600 BED / BATH 2 bd / 2 ba'), [1600]);
+  // A real price list labels each amount, so a rising run of round rents still counts.
+  assert.deepEqual(rents('Studio rent $1,000 Single rent $1,100 Double rent $1,200 Loft rent $1,300'), [1000, 1100, 1200, 1300]);
+  assert.deepEqual(rents('Lease now and first month&#39;s rent only $399! Contact us'), []);
+  assert.deepEqual(rents('Pay no first month&#39;s rent! 2 Bedroom 1 Bath 799 sqft Starting at $887'), [887]);
+  assert.deepEqual(rents('Pre-lease and get $500 in monthly rent credits. Floor plan transfer: $350'), []);
+  assert.deepEqual(rents('For example, the traditional security deposit for a 4x4 Townhome is $1,020.'), []);
+  assert.deepEqual(rents('Rooms are included with rent and can be shared for an additional $350/month'), []);
+  assert.deepEqual(rents('Suite pricing. The $400 initial deposit is refundable. Double occupancy lease: $200/month'), []);
+});
+
+test('rents on a list of many properties are not credited to one property', async t => {
+  const {db, request} = fixture();
+  const id = 'housing-001ed0c4b90167fb595e';
+  const listing = Array.from({length: 7}, (unused, index) => `<p>${100 + index} Oak St</p><p>Rent $${900 + index * 7}/month</p>`).join('');
+  const read = extractPrices(listing);
+  assert.equal(read.addresses, 7);
+  const add = db.prepare(`INSERT INTO price_sets(id, source_id, signature, first_seen, last_seen, facts, rents, rent_count, parser, last_hash, addresses)
+    VALUES (?, ?, 's', 1, 2, '[]', ?, ?, 2, 'h', ?)`);
+  const rents = JSON.stringify(read.facts.map(({min, max, cadence, per, bedrooms, basis}) => ({min, max, cadence, per, bedrooms, basis})));
+  add.run('one', id, rents, 7, 7);
+  const [listed] = (await (await request('/v1/prices?source=' + id)).json()).prices;
+  assert.equal(listed.several_properties, true);
+  assert.deepEqual(listed.property_ids, []);
+  assert.equal(listed.rents.length, 7);
+  db.prepare('UPDATE price_sets SET addresses=2').run();
+  const [single] = (await (await request('/v1/prices?source=' + id)).json()).prices;
+  assert.equal(single.several_properties, false);
+  assert.deepEqual(single.property_ids, ['lubbock:pearl']);
 });

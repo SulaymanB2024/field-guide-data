@@ -32,7 +32,9 @@ The old Meadowbrook Gardens source pointed to a nursery in New Milford, Connecti
 
 A page body is kept on the first check, when its amounts change, and when the last kept body is over 60 days old. Configured public feeds keep every distinct body. Other checks record the page's SHA-256 as `body_not_kept sha256:<hash>` in the run's `detail`. This uses about 3.6 MB a day, measured on the captures from November 30 to December 8.
 
-Raise `priceParser` when the extraction rules change, so rows show which version read them.
+A page that prints at least five street addresses and six rents is a manager's list, or a property page that also advertises its neighbours. Those rows, and sources registered for more than one property, have `several_properties` set and no `property_ids`, and some of their rents can be outside the campus area.
+
+Raise `priceParser` when the extraction rules change, so rows show which version read them. A source that answers `304` is not read again, so also clear `etag` and `last_modified` for sources whose current row has the older version.
 
 ## Operate the queue
 

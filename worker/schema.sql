@@ -124,7 +124,8 @@ CREATE TABLE IF NOT EXISTS price_sets (
   parser INTEGER NOT NULL,
   last_hash TEXT NOT NULL,
   body_hash TEXT REFERENCES bodies(hash),
-  kept_at INTEGER
+  kept_at INTEGER,
+  addresses INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS current_price_set ON price_sets(source_id) WHERE superseded_at IS NULL;
 CREATE INDEX IF NOT EXISTS price_set_history ON price_sets(source_id, first_seen DESC);

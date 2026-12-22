@@ -1,5 +1,5 @@
 import {accFloorplanFormat, boundedBody, capture, hashBytes, nextDue, originHost, responseLimit} from './capture.mjs';
-import {priceParser, publicRent, readPrices} from './prices.mjs';
+import {listsSeveral, priceParser, publicRent, readPrices} from './prices.mjs';
 import {sourceIndex, sources} from './sources.mjs';
 import approvedSources from './approved-housing-sources.json' with {type: 'json'};
 
@@ -104,20 +104,20 @@ async function trackPrices(db, source, result, id, finished) {
     return {keep: false, statements: () => current ? [sql(db, `UPDATE price_sets SET last_seen=?, confirmations=confirmations+1
       WHERE id=?`, finished, current.id)] : []};
   }
-  const {facts, signature} = await readPrices(result);
+  const {facts, signature, addresses} = await readPrices(result);
   const changed = current?.signature !== signature;
   const due = !current?.body_hash || finished - current.kept_at > bodyRefresh;
   const rents = facts.flatMap(publicRent);
-  const values = [JSON.stringify(facts), JSON.stringify(rents), rents.length, priceParser, result.bodyHash];
+  const values = [JSON.stringify(facts), JSON.stringify(rents), rents.length, priceParser, addresses, result.bodyHash];
   return {
     keep: changed || due || result.downloadAllowed,
     statements: kept => changed ? [
       ...(current ? [sql(db, 'UPDATE price_sets SET superseded_at=? WHERE id=?', finished, current.id)] : []),
-      sql(db, `INSERT INTO price_sets(facts, rents, rent_count, parser, last_hash, id, source_id, signature,
-        first_seen, last_seen, body_hash, kept_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      sql(db, `INSERT INTO price_sets(facts, rents, rent_count, parser, addresses, last_hash, id, source_id, signature,
+        first_seen, last_seen, body_hash, kept_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ...values, id, source.id, signature, finished, finished, kept ? result.bodyHash : null, kept ? finished : null),
     ] : [
-      sql(db, `UPDATE price_sets SET facts=?, rents=?, rent_count=?, parser=?, last_hash=?, last_seen=?,
+      sql(db, `UPDATE price_sets SET facts=?, rents=?, rent_count=?, parser=?, addresses=?, last_hash=?, last_seen=?,
         confirmations=confirmations+1, body_hash=COALESCE(?, body_hash), kept_at=COALESCE(?, kept_at) WHERE id=?`,
       ...values, finished, kept ? result.bodyHash : null, kept ? finished : null, current.id),
     ],
@@ -360,7 +360,7 @@ const csvCell = value => /[",\n]/.test(value ?? '') ? `"${String(value).replaceA
 const campusesOf = source => source.campuses ?? [source.campus];
 
 // Advertised rents read automatically from each source page. Without `history` only the latest set per source is returned.
-async function prices(db, url, isCsv) {
+async function prices(db, url, csvFor) {
   const sourceId = url.searchParams.get('source');
   const campus = url.searchParams.get('campus');
   const after = url.searchParams.get('after') ?? '';
@@ -369,29 +369,36 @@ async function prices(db, url, isCsv) {
   if (campus && !/^[a-z0-9-]{1,40}$/.test(campus)) return json({error: 'invalid_campus'}, 400);
   if (after && !/^[a-z0-9-]{1,96}$/.test(after)) return json({error: 'invalid_after'}, 400);
   if (isHistory && !sourceId) return json({error: 'history_requires_source'}, 400);
-  const fields = 'source_id, first_seen, last_seen, superseded_at, confirmations, rents';
+  const fields = 'source_id, first_seen, last_seen, superseded_at, confirmations, rents, rent_count, addresses';
   const rows = isHistory
     ? await all(db, `SELECT ${fields} FROM price_sets WHERE source_id=? ORDER BY first_seen DESC LIMIT 500`, sourceId)
     : await all(db, `SELECT ${fields} FROM price_sets WHERE superseded_at IS NULL AND rent_count>0
       AND source_id>? AND (source_id=? OR ? IS NULL) ORDER BY source_id`, after, sourceId, sourceId);
   const matches = rows.map(row => ({row, source: lookupSource(row.source_id)}))
-    .filter(({source}) => source && (!campus || campusesOf(source).includes(campus)));
-  if (isCsv) {
-    const lines = ['source_id,campuses,property_ids,source_url,amount_min,amount_max,currency,cadence,per,bedrooms,basis,first_seen,last_seen,superseded_at'];
-    for (const {row, source} of matches) {
+    .filter(({source}) => source && (!campus || campusesOf(source).includes(campus)))
+    .map(({row, source}) => {
+      const several = source.property_ids?.length > 1 || listsSeveral(row.addresses, row.rent_count);
+      return {row, source, several, propertyIds: several ? [] : source.property_ids ?? []};
+    });
+  if (csvFor) {
+    const lines = ['source_id,campuses,property_ids,several_properties,source_url,amount_min,amount_max,currency,cadence,per,bedrooms,basis,first_seen,last_seen,superseded_at'];
+    for (const {row, source, several, propertyIds} of matches) {
       for (const rent of JSON.parse(row.rents)) {
-        lines.push([source.id, campusesOf(source).join(' '), source.property_ids?.join(' '), source.url, rent.min, rent.max, 'USD',
+        lines.push([source.id, campusesOf(source).join(' '), propertyIds.join(' '), several ? 'yes' : 'no', source.url, rent.min, rent.max, 'USD',
           rent.cadence, rent.per, rent.bedrooms, rent.basis, iso(row.first_seen), iso(row.last_seen), iso(row.superseded_at)].map(csvCell).join(','));
       }
     }
+    // The Workers runtime compresses the body itself when this header is set.
+    const accepts = csvFor.cf?.clientAcceptEncoding ?? csvFor.headers.get('Accept-Encoding') ?? '';
     return new Response(lines.join('\n') + '\n', {headers: {'Content-Type': 'text/csv; charset=utf-8',
+      ...(/\bgzip\b/.test(accepts) ? {'Content-Encoding': 'gzip'} : {}), 'Vary': 'Accept-Encoding',
       'Cache-Control': 'public, max-age=3600', 'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff'}});
   }
   const limit = isHistory ? 500 : url.searchParams.has('limit') ? listLimit(url.searchParams.get('limit')) : 100;
   const page = matches.slice(0, limit);
   return json({
-    method: 'Read automatically from the page at source_url and not reviewed by a person. Null means the page did not state it beside the amount.',
-    prices: page.map(({row, source}) => ({source_id: source.id, campuses: campusesOf(source), property_ids: source.property_ids ?? [],
+    method: 'Read automatically from the page at source_url and not reviewed by a person. Null means the page did not state it beside the amount. Where several_properties is true, the page lists more than one property, so its rents are not credited to any of them.',
+    prices: page.map(({row, source, several, propertyIds}) => ({source_id: source.id, campuses: campusesOf(source), property_ids: propertyIds, several_properties: several,
       source_url: source.url, first_seen: iso(row.first_seen), last_seen: iso(row.last_seen), superseded_at: iso(row.superseded_at),
       checks: row.confirmations, currency: 'USD', rents: JSON.parse(row.rents)})),
     next_after: matches.length > limit ? page.at(-1).source.id : null,
@@ -603,7 +610,7 @@ export default {
       if (url.pathname === '/v1/runs') return await history(env.RAW, url);
       if (url.pathname === '/v1/data') return await history(env.RAW, url, true);
       if (url.pathname === '/v1/prices') return await prices(env.RAW, url);
-      if (url.pathname === '/v1/prices.csv') return await prices(env.RAW, url, true);
+      if (url.pathname === '/v1/prices.csv') return await prices(env.RAW, url, request);
       if (url.pathname.startsWith('/v1/data/') && dataId.test(url.pathname.slice(9))) {
         return await download(env.RAW, url.pathname.slice(9), true);
       }

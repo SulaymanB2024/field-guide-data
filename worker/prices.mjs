@@ -2,7 +2,7 @@
 // a cadence, unit or bedroom count the page did not state next to the amount stays null.
 import {hashBytes} from './capture.mjs';
 
-export const priceParser = 1;
+export const priceParser = 2;
 const factLimit = 300;
 
 const entities = {amp: '&', nbsp: ' ', '#160': ' ', '#36': '$', dollar: '$', ndash: '-', mdash: '-', '#8211': '-', '#8212': '-',
@@ -36,7 +36,7 @@ const cadences = [
 const kinds = [
   ['offer', /\b(?:off|sav(?:e|ings)|gift cards?|win|earn|refer\w*|bonus|waived?|voucher|credit|scholarship|giveaway|cash ?back|look (?:&|and) lease|first month)\b/gi],
   ['deposit', /\bdeposits?\b/gi],
-  ['fee', /\b(?:fees?|charges?|fined?|penalt\w+|insurance|per person over|application|admin\w*)\b/gi],
+  ['fee', /\b(?:fees?|charges?|fined?|penalt\w+|insurance|per person over|application|admin\w*|transfers?)\b/gi],
   ['pet', /\b(?:pets?|dogs?|cats?)\b/gi],
   ['parking', /\b(?:parking|garage|carport)\b/gi],
   ['utility', /\b(?:utilit\w+|water|sewer|sewage|electric\w*|trash|internet|wi-?fi|cable|pest|gas)\b/gi],
@@ -46,8 +46,12 @@ const kinds = [
 
 function kindOf(before, after) {
   const following = after.slice(0, 26);
-  if (/^\s*(?:off\b|(?:monthly )?rent credit|gift card|flight voucher|bonus|credit|cash|scholarship|savings)/i.test(following)) return 'offer';
-  const direct = following.match(/^\s*(?:non-?refundable|refundable|one-?time|monthly|annual|per (?:pet|person|applicant))?\s*(?:non-?refundable)?\s*(pet|admin\w*|application|deposit|security deposit|parking|utility|trash|amenity|holding|late)?\s*(fees?|deposit|rent)\b(?!\s*(?:credit|off))/i);
+  if (/^\s*(?:off\b|first month|\d+(?:st|nd|rd|th) mon|(?:in )?(?:monthly )?rent credit|gift card|flight voucher|bonus|credit|cash|scholarship|savings)/i.test(following)) return 'offer';
+  if (/^\s*\/?\s*(?:per occurrence|prepayment|[\w-]+ (?:[\w-]+ )?stipend)/i.test(following)) return 'fee';
+  if (/\bfirst month\W?\s?s?\s+rent\b[^$]{0,16}$/i.test(before)) return 'offer';
+  if (/\b(?:additional|extra|add'?l)\s*$/i.test(before)) return 'fee';
+  if (/\bdeposit for\b[^$]{0,40}\bis\s*$/i.test(before)) return 'deposit';
+  const direct = following.match(/^\s*(?:non-?refundable|refundable|additional|initial|one-?time|monthly|annual|per (?:pet|person|applicant))?\s*(?:non-?refundable)?\s*(pet|admin\w*|application|deposit|security deposit|parking|utility|trash|amenity|holding|late)?\s*(fees?|deposit|rent)\b(?!\s*(?:credit|off))/i);
   // After "Security Deposit: $500" the next words label the next amount.
   if (direct && !/:\s*$/.test(before)) {
     const label = (direct[1] ?? '').toLowerCase();
@@ -91,17 +95,44 @@ function basisOf(before, after) {
   return isBase ? 'base' : null;
 }
 
-const plausible = {month: [150, 20_000], installment: [150, 20_000], semester: [800, 30_000],
+const plausible = {month: [300, 20_000], installment: [300, 20_000], semester: [800, 30_000],
   academic_year: [1500, 60_000], year: [1500, 200_000]};
 
 export const publicRent = ({kind, min, max, cadence, per, bedrooms, basis}) => kind === 'rent' ? [{min, max, cadence, per, bedrooms, basis}] : [];
 
+// Search filters print a rising run of round amounts, such as "No Min. $500 $600 $700 $800".
+function filterAmounts(text, matches) {
+  const found = new Set();
+  let run = [];
+  const close = () => {
+    if (run.length >= 4) for (const match of run) found.add(match);
+    run = [];
+  };
+  for (const match of matches) {
+    const last = run.at(-1);
+    const isRound = match[3] === undefined && !match[2] && number(match[1]) % 50 === 0;
+    if (last && !(isRound && number(match[1]) > number(last[1]) &&
+      /^[\s+|]*$/.test(text.slice(last.index + last[0].length, match.index)))) close();
+    if (isRound) run.push(match);
+  }
+  close();
+  return found;
+}
+
+const streetAddress = /\b(\d{2,6}) (?:[NSEW]\.? |North |South |East |West )?([A-Z0-9][\w.']*)(?: [A-Z][\w.']*){0,3}? (?:St|Street|Ave|Avenue|Dr|Drive|Rd|Road|Blvd|Boulevard|Ln|Lane|Ct|Court|Pkwy|Parkway|Way|Pl|Place|Cir|Circle|Trl|Trail|Loop|Hwy)\b/g;
+const countAddresses = text => new Set([...text.matchAll(streetAddress)].map(match => (match[1] + ' ' + match[2]).toLowerCase())).size;
+
+// A page with many addresses and many rents lists other properties beside the one it was enrolled for.
+export const listsSeveral = (addresses, rents) => addresses >= 5 && rents >= 6;
+
 export function extractPrices(source) {
   const text = visibleText(source);
+  const matches = [...text.matchAll(pricePattern)];
+  const filters = filterAmounts(text, matches);
   const facts = new Map();
   const amounts = new Set();
   let previousEnd = 0;
-  for (const match of text.matchAll(pricePattern)) {
+  for (const match of matches) {
     const low = number(match[1], match[2]);
     const upper = match[3] === undefined ? null : number(match[3], match[4]);
     const high = upper !== null && upper >= low ? upper : null;
@@ -113,7 +144,7 @@ export function extractPrices(source) {
     let cadence = cadences.find(([, pattern]) => pattern.test(after))?.[0] ?? null;
     if (!cadence && /(?:monthly (?:leasing |base )?(?:rent|rate|installment|price|total)s?|rent\s?\/\s?month|per month)\W{0,4}(?:from|starting at)?\W*$/i.test(before)) cadence = 'month';
     let kind = kindOf(before, after);
-    if (/\b(?:under|below|over|above|up to|less than|more than)\s*$/i.test(before)) kind = 'other';
+    if (filters.has(match) || /\b(?:under|below|over|above|up to|less than|more than)\s*$/i.test(before)) kind = 'other';
     else if (kind === 'other' && ['month', 'installment'].includes(cadence)) kind = 'rent';
     const range = plausible[cadence ?? 'month'];
     if (kind === 'rent' && range && (low < range[0] || (high ?? low) > range[1])) kind = 'other';
@@ -132,7 +163,7 @@ export function extractPrices(source) {
   if (!amounts.size) {
     for (const match of source.matchAll(/"[^"]{0,24}(?:price|rent)[^"]{0,16}"\s*:\s*"?\$?(\d{3,5}(?:\.\d+)?)/gi)) amounts.add('data:' + Number(match[1]));
   }
-  return {facts: [...facts.values()], signature: [...amounts].sort().join('|')};
+  return {facts: [...facts.values()], signature: [...amounts].sort().join('|'), addresses: countAddresses(text)};
 }
 
 const readableType = type => !type || /json|html|text|xml/i.test(type);
@@ -141,6 +172,6 @@ const readableType = type => !type || /json|html|text|xml/i.test(type);
 export async function readPrices(result) {
   const text = readableType(result.contentType) ? new TextDecoder().decode(result.bytes) : '';
   const isText = text && !text.startsWith('%PDF');
-  const {facts, signature} = isText ? extractPrices(text) : {facts: [], signature: 'bytes:' + result.bodyHash};
-  return {facts, signature: await hashBytes(new TextEncoder().encode(signature))};
+  const {facts, signature, addresses} = isText ? extractPrices(text) : {facts: [], signature: 'bytes:' + result.bodyHash, addresses: 0};
+  return {facts, addresses, signature: await hashBytes(new TextEncoder().encode(signature))};
 }
