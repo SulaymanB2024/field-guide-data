@@ -43,7 +43,7 @@ Run `python3 scripts/quote_units.py` to reproduce the companion CSV offline. The
 
 ## Current rents
 
-A small Cloudflare Worker checks about 1,400 official property and university pages, most of them about once a day, and records when an advertised price changes. No person reviews these rents, so open the source page before relying on one. Each row gives its source page and the dates the price was first and last seen. A blank cadence, unit or bedroom count means the page did not state it beside the price. Rows with `several_properties` set to `yes` come from a page that lists more than one property, so they are not credited to any of them.
+A small Cloudflare Worker checks about 1,400 official property and university pages, most of them every day or two, and records when an advertised price changes. No person reviews these rents, so open the source page before relying on one. Each row gives its source page and the dates the price was first and last seen. A blank cadence, unit or bedroom count means the page did not state it beside the price. Rows with `several_properties` set to `yes` come from a page that lists more than one property, so they are not credited to any of them.
 
 - One campus: add `?campus=utaustin` to the CSV address
 - One property's price history: `/v1/prices?source=<source_id>&history=1`
