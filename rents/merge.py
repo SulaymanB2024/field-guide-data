@@ -21,7 +21,7 @@ SKIP = {  # guide already holds something newer, richer or same-day
     'sanmarcos:915-917-sagewood-trail'}  # $1,599 on the operator's "available now" page; the stored page is last August's $1,800
 DROP = {  # (property, plan name regex): income-restricted programmes, stale terms, implausible or fee-inclusive rows
     'denton:the-beverley': r'-PFC$', 'denton:elan-denton': r'\.P\d\d$', 'denton:starlite-denton': r'^B2$',
-    'denton:university-place-denton': r'^A2$', 'collegestation:rev': r'- E[12]$',
+    'denton:university-place-denton': r'^A2$',
     'sanmarcos:union-san-marcos#schema': r'.', }
 PER_PERSON = {'orlando:vale-east', 'westlafayette:chauncey-square', 'sanmarcos:union-san-marcos'}
 PER_BEDROOM = {'sanmarcos:cheatham-street-flats', 'collegestation:university-heights'}
