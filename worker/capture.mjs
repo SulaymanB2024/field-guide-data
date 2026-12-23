@@ -170,10 +170,12 @@ export async function hashBytes(bytes) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+export const answered = result => ['captured', 'unchanged', 'partial', 'partial_response'].includes(result.outcome);
+
 export function nextDue(now, source, result, failures) {
   const minute = 60_000;
   if (result.outcome === 'deferred') return now + 5 * minute;
-  if (['captured', 'unchanged', 'partial', 'partial_response'].includes(result.outcome)) return now + source.minutes * minute;
+  if (answered(result)) return now + source.minutes * minute;
   const raw = result.retryAfter;
   const retry = raw && /^\d+$/.test(raw) ? now + Number(raw) * 1000 : Date.parse(raw);
   const floor = ['access_denied', 'challenge', 'not_found'].includes(result.outcome) ? 1440 : 15;

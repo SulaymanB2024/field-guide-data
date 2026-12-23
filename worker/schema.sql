@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS source_state (
   id TEXT PRIMARY KEY,
   paused INTEGER NOT NULL DEFAULT 0,
   pause_reason TEXT,
+  refusal_retry_days INTEGER,
   interval_minutes INTEGER,
   next_due INTEGER NOT NULL DEFAULT 0,
   last_attempt INTEGER,
@@ -102,6 +103,7 @@ CREATE TABLE IF NOT EXISTS enrolled_sources (
 );
 
 CREATE INDEX IF NOT EXISTS due_sources ON source_state(next_due, id) WHERE paused=0;
+CREATE INDEX IF NOT EXISTS refusal_retries ON source_state(next_due, id) WHERE refusal_retry_days IS NOT NULL;
 
 CREATE TRIGGER IF NOT EXISTS track_enrollment
 AFTER INSERT ON enrolled_sources

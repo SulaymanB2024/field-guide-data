@@ -239,6 +239,73 @@ test('a site that answers 406 is treated as a refusal and is not asked again', a
   assert.equal(paused(), 0);
 });
 
+test('a refused page that used to work is asked again monthly and stays paused until it answers', async t => {
+  const {db, env, request, post} = fixture();
+  const day = 86_400_000;
+  let status = 200;
+  let attempts = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    attempts += 1;
+    return new Response(status === 200 ? '{}' : null, {status, headers: {'Content-Type': 'application/json'}});
+  });
+  const row = () => ({...db.prepare('SELECT paused, pause_reason, next_due, last_attempt FROM source_state WHERE id=?').get('ut-libcal')});
+  // Leaves only this page due, then lets the schedule run once.
+  const month = async () => {
+    db.exec(`UPDATE source_state SET next_due=${Date.now() + 90 * day} WHERE id<>'ut-libcal';
+      UPDATE source_state SET next_due=1 WHERE id='ut-libcal'; UPDATE host_pacing SET next_due=0`);
+    await app.scheduled({cron: '*/5 * * * *', scheduledTime: Date.now()}, env);
+  };
+  for (const {id} of sources) db.prepare('INSERT OR IGNORE INTO source_state(id) VALUES (?)').run(id);
+  await month();
+  assert.equal(attempts, 1);
+  status = 403;
+  await month();
+  assert.equal(row().pause_reason, 'access_denied');
+  await month();
+  assert.equal(attempts, 2, 'a refused page without a retry interval is left alone');
+
+  db.exec("UPDATE source_state SET refusal_retry_days=30 WHERE id='ut-libcal'");
+  for (const answer of [403, 500]) {
+    status = answer;
+    await month();
+    assert.equal(row().paused, 1);
+    assert.equal(row().pause_reason, 'access_denied');
+    assert.ok(row().next_due - row().last_attempt >= 30 * day);
+  }
+  assert.equal(attempts, 4);
+  await app.scheduled({cron: '*/5 * * * *', scheduledTime: Date.now()}, env);
+  assert.equal(attempts, 4, 'not asked again before the month is up');
+
+  status = 200;
+  await month();
+  assert.equal(attempts, 5);
+  assert.equal(row().paused, 0);
+  assert.equal(row().pause_reason, null);
+  assert.ok(row().next_due - Date.now() < 30 * day);
+
+  await post('pause?source=ut-libcal');
+  await month();
+  assert.equal(attempts, 5, 'a page paused by hand is never retried');
+  const listed = (await (await request('/v1/status')).json()).sources.find(source => source.id === 'ut-libcal');
+  assert.equal(listed.refusal_retry_days, 30);
+});
+
+test('the monthly retry covers only refused pages that worked before the approval', () => {
+  const migration = readFileSync(new URL('migrations/0005_monthly_retries.sql', import.meta.url), 'utf8');
+  const db = new DatabaseSync(':memory:');
+  db.exec(scheme.replace(/^.*refusal_retr.*\n/gm, ''));
+  const add = db.prepare('INSERT INTO source_state(id, paused, pause_reason, last_success, last_attempt) VALUES (?, ?, ?, ?, ?)');
+  const before = 1797000000000;
+  add.run('approved', 1, 'access_denied', before, before);
+  add.run('never-worked', 1, 'access_denied', null, before);
+  add.run('refused-later', 1, 'access_denied', before, 1797982551931);
+  add.run('manual', 1, 'manual', before, before);
+  add.run('working', 0, null, before, before);
+  db.exec(migration);
+  assert.deepEqual(db.prepare('SELECT id, next_due FROM source_state WHERE refusal_retry_days=30').all().map(row => ({...row})),
+    [{id: 'approved', next_due: before + 30 * 86_400_000}]);
+});
+
 test('a source that keeps failing settles at one check a week and a working one keeps its interval', () => {
   const minutes = (outcome, failures) => nextDue(0, {minutes: 1440}, {outcome}, failures) / 60_000;
   assert.deepEqual([1, 2, 8, 20].map(failures => minutes('http_error', failures)), [15, 30, 1920, 10_080]);

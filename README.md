@@ -50,7 +50,7 @@ A small Cloudflare Worker checks about 1,400 official property and university pa
 
 ## If you run one of these sites, or want data added
 
-The collector identifies itself as `FieldGuideRawData/1.0` and waits at least a minute between page checks on a site. A page that refuses it is paused after one attempt. To allow the collector, correct a price or have your pages left out, [open an issue](https://github.com/SulaymanB2024/field-guide-data/issues/new). Requests for another campus, property or data field go to the same place.
+The collector identifies itself as `FieldGuideRawData/1.0` and waits at least a minute between page checks on a site. A page that refuses it is paused after one attempt. The exception is 103 pages that used to work and were refused by December 22, 2026, which are asked again once a month under the same name and stay paused until they answer. To allow the collector, correct a price or have your pages left out, [open an issue](https://github.com/SulaymanB2024/field-guide-data/issues/new). Requests for another campus, property or data field go to the same place.
 
 ## Campuses
 

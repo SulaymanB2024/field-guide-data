@@ -1,4 +1,4 @@
-import {accFloorplanFormat, boundedBody, capture, hashBytes, nextDue, originHost, responseLimit} from './capture.mjs';
+import {accFloorplanFormat, answered, boundedBody, capture, hashBytes, nextDue, originHost, responseLimit} from './capture.mjs';
 import {listsSeveral, priceParser, publicRent, readPrices} from './prices.mjs';
 import {sourceIndex, sources} from './sources.mjs';
 import approvedSources from './approved-housing-sources.json' with {type: 'json'};
@@ -21,7 +21,7 @@ const minimumCaptureBudget = 8192;
 const minInterval = 15;
 const maxInterval = 43_200;
 
-const stateColumns = `id, paused, pause_reason, interval_minutes, next_due, last_attempt, last_success,
+const stateColumns = `id, paused, pause_reason, refusal_retry_days, interval_minutes, next_due, last_attempt, last_success,
   last_outcome, consecutive_failures, good_capture, active_url, etag, last_modified`;
 const dataId = /^[a-f0-9-]{36}$/;
 const publicRunFields = `id, source_id, mode, source_method, observed_at, started_at, finished_at, requested_url, http_status,
@@ -174,15 +174,19 @@ async function record(db, source, state, result, job, mode, started, utcDay, sto
     const replaced = result.outcome === 'captured';
     const failures = success ? 0 : (state.consecutive_failures ?? 0) + Number(result.outcome !== 'deferred');
     const blocked = ['access_denied', 'challenge'].includes(result.outcome);
+    // A refused page with a retry interval resumes when it answers, and otherwise stays paused until the next interval.
+    const monthly = state.refusal_retry_days && (state.paused ? state.pause_reason === 'access_denied' : result.outcome === 'access_denied');
+    const reopened = monthly && answered(result);
+    const waits = monthly && !reopened && result.outcome !== 'deferred' ? finished + state.refusal_retry_days * 86_400_000 : 0;
     statements.push(sql(db, `INSERT INTO source_state(id) VALUES (?) ON CONFLICT DO NOTHING`, source.id));
     statements.push(sql(db, `UPDATE source_state SET next_due=?, last_attempt=?, last_success=?,
       last_outcome=?, consecutive_failures=?, good_capture=?, active_url=?, etag=?, last_modified=?,
       paused=?, pause_reason=? WHERE id=?`,
-    nextDue(finished, source, result, failures), started, success ? finished : (state.last_success ?? null),
+    Math.max(waits, nextDue(finished, source, result, failures)), started, success ? finished : (state.last_success ?? null),
     result.outcome, failures, replaced && kept ? result.bodyHash : (state.good_capture ?? null),
     replaced ? result.finalUrl : (state.active_url ?? null), replaced ? result.etag : (state.etag ?? null),
-    replaced ? result.lastModified : (state.last_modified ?? null), Number(blocked || Boolean(state.paused)),
-    state.pause_reason ?? (blocked ? result.outcome : null), source.id));
+    replaced ? result.lastModified : (state.last_modified ?? null), Number(!reopened && (blocked || Boolean(state.paused))),
+    reopened ? null : state.pause_reason ?? (blocked ? result.outcome : null), source.id));
   }
   if (mode !== 'import' && ['rate_limited', 'access_denied', 'challenge'].includes(result.outcome)) {
     const hostname = originHost(new URL(result.finalUrl ?? result.requestedUrl).hostname);
@@ -226,23 +230,25 @@ async function tick(db, mode = 'scheduled') {
     const {sources_per_tick: maxAttempts} = await first(db, 'SELECT sources_per_tick FROM collector_state WHERE id=1');
     const tickRequests = {remaining: originAttemptsPerTick};
     const fixedIds = sources.map(source => source.id);
-    const [fixedStates, priorityStates, enrolledStates] = await db.batch([
+    const [fixedStates, priorityStates, retryStates, enrolledStates] = await db.batch([
       sql(db, `SELECT ${stateColumns} FROM source_state
         WHERE id IN (${fixedIds.map(() => '?').join(', ')})`, ...fixedIds),
       sql(db, `SELECT ${stateColumns} FROM source_state
         WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
         AND id IN (${priorityHousingParams}) ORDER BY next_due, id`, now, ...priorityHousingIds),
+      sql(db, `SELECT ${stateColumns} FROM source_state WHERE refusal_retry_days IS NOT NULL
+        AND paused=1 AND pause_reason='access_denied' AND next_due<=? ORDER BY next_due, id LIMIT 20`, now),
       sql(db, `SELECT ${stateColumns} FROM source_state
         WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
         AND id NOT IN (${priorityHousingParams}) ORDER BY next_due, id LIMIT 100`, now, ...priorityHousingIds),
     ]);
-    const housingDue = [...priorityStates.results, ...enrolledStates.results];
+    const housingDue = [...priorityStates.results, ...retryStates.results, ...enrolledStates.results];
     const states = new Map([...fixedStates.results, ...housingDue].map(state => [state.id, state]));
     const coreDue = sources.filter(source => {
       const state = states.get(source.id);
       return !state?.paused && (state?.next_due ?? 0) <= now;
     }).sort((left, right) => (states.get(left.id)?.next_due ?? 0) - (states.get(right.id)?.next_due ?? 0));
-    const due = [...coreDue, ...housingDue.map(state => approvedIndex.get(state.id)).filter(Boolean)];
+    const due = [...coreDue, ...housingDue.map(state => lookupSource(state.id)).filter(Boolean)];
     const hosts = new Set((await all(db, 'SELECT hostname FROM host_pacing WHERE next_due>?', now))
       .map(row => row.hostname));
     const job = await first(db, `SELECT jobs.id, source_id, archive_time FROM jobs
@@ -299,7 +305,8 @@ async function status(db, url) {
     sources: page.map(({id, campus, campuses, family, publisher, url, format, minutes, property_ids}) => {
       const state = stateMap.get(id);
       return {id, campus, campuses, family, publisher, url, format, property_ids, interval_minutes: state?.interval_minutes ?? minutes,
-        paused: Boolean(state?.paused), pause_reason: state?.pause_reason ?? null, next_due: state?.next_due || null, last_attempt: state?.last_attempt ?? null,
+        paused: Boolean(state?.paused), pause_reason: state?.pause_reason ?? null,
+        refusal_retry_days: state?.refusal_retry_days ?? null, next_due: state?.next_due || null, last_attempt: state?.last_attempt ?? null,
         last_success: state?.last_success ?? null, last_outcome: state?.last_outcome ?? null,
         consecutive_failures: state?.consecutive_failures ?? 0, latest_body_hash: state?.good_capture ?? null};
     }),
