@@ -47,6 +47,7 @@ A small Cloudflare Worker checks about 1,400 official property and university pa
 
 - One campus: add `?campus=utaustin` to the CSV address
 - One property's price history: `/v1/prices?source=<source_id>&history=1`
+- Rents tied to each floor plan: the scripts in [`rents/`](rents/README.md) read them from the stored pages
 
 ## If you run one of these sites, or want data added
 

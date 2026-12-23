@@ -1,0 +1,254 @@
+# @ property | page | basis | period | starting(s)/exact(e) | term
+# name | beds | baths | sqft | rent | rentHigh | anchor on page (when it differs from the name)
+@ collegestation:university-trails | https://www.utrailscollegestation.com/floor-plans/ | per-person | month | s | Fall 2027
+1×1 | 1 | 1 | 630 | 1175
+2×2 | 2 | 2 | 885 | 760
+3×3 Premium | 3 | 3 | 1120 | 700
+3×3 | 3 | 3 | 1120 | 675
+3x3L Premium | 3 | 3 | 1211 | 730
+4×4 | 4 | 4 | 1399 | 645
+4x4L Premium | 4 | 4 | 1450 | 690
+@ collegestation:holleman-crossing | https://www.hollemancrossing.com/floor-plans/ | per-person | month | s |
+A1 | 1 | 1 | 497 | 1164
+B1 | 2 | 2 | 780 | 764
+B2 | 2 | 2 | 758 | 754
+D1 | 4 | 4 | 1252 | 659
+@ collegestation:ion-college-station | https://ion-collegestation.com/rates-floorplans/ | per-person | installment | e | 2027–28
+6 Bedroom, 6 Bath | 6 | 6 | | 999
+5 Bedroom, 5 Bath Standard | 5 | 5 | | 999 | | 5 Bedroom, 5 Bath
+5 Bedroom, 5 Bath XL | 5 | 5 | | 999 | | 5 Bedroom, 5 Bath
+4 Bedroom, 4 Bath Single (4 residents) | 4 | 4 | | 1115 | | Single (4 Residents)
+4 Bedroom, 4 Bath Single (5 residents) | 4 | 4 | | 999 | | Single (5 Residents)
+4 Bedroom, 4 Bath Double (5 residents) | 4 | 4 | | 749 | | Double (5 Residents)
+2 Bedroom, 2 Bath | 2 | 2 | | 1385
+1 Bedroom, 1 Bath Standard | 1 | 1 | | 2069 | | 1 Bedroom, 1 Bath
+1 Bedroom, 1 Bath XL | 1 | 1 | | 2319 | | 1 Bedroom, 1 Bath
+@ collegestation:the-hudson | https://hudsonnorthgate.com/rates-floorplans/ | per-person | installment | e | 2027–28
+4 Bedroom 4 Bath | 4 | 4 | | 1019
+3 Bedroom 3 Bath Standard | 3 | 3 | | 1065 | | 3 Bedroom 3 Bath
+3 Bedroom 3 Bath XL | 3 | 3 | | 1089 | | 3 Bedroom 3 Bath
+2 Bedroom 2 Bath Standard | 2 | 2 | | 1175 | | 2 Bedroom 2 Bath
+2 Bedroom 2 Bath XL | 2 | 2 | | 1189 | | 2 Bedroom 2 Bath
+Studio | 0 | 1 | | 1495
+1 Bedroom 1 Bath | 1 | 1 | | 1699
+@ collegestation:northpoint-crossing | https://northpoint-crossing.com/rates-floorplans/ | per-person | installment | e | 2027–28
+4 Bedroom, 4 Bath | 4 | 4 | | 715 | | 4 BEDROOM, 4 BATH*
+4 Bedroom, 4 Bath Townhome | 4 | 4 | | 749 | | 4 BEDROOM, 4 BATH TOWNHOME*
+4 Bedroom, 4 Bath XL | 4 | 4 | | 749 | | 4 BEDROOM, 4 BATH XL*
+6 Bedroom, 6 Bath Loft | 6 | 6 | | 819 | | 6 BEDROOM, 6 BATH LOFT*
+2 Bedroom, 2 Bath | 2 | 2 | | 865 | | 2 BEDROOM, 2 BATH*
+4 Bedroom, 4 Bath Loft | 4 | 4 | | 885 | | 4 BEDROOM, 4 BATH LOFT*
+3 Bedroom, 3 Bath | 3 | 3 | | 899 | | 3 BEDROOM, 3 BATH*
+2 Bedroom, 2 Bath XL | 2 | 2 | | 935 | | 2 BEDROOM, 2 BATH XL*
+3 Bedroom, 3 Bath Loft | 3 | 3 | | 1065 | | 3 BEDROOM, 3 BATH LOFT*
+3 Bedroom, 3 Bath Loft XL | 3 | 3 | | 1085 | | 3 BEDROOM, 3 BATH LOFT XL*
+2 Bedroom, 2 Bath Loft | 2 | 2 | | 1259 | | 2 BEDROOM, 2 BATH LOFT*
+Studio | 0 | 1 | | 1299 | | STUDIO*
+1 Bedroom, 1 Bath | 1 | 1 | | 1399 | | 1 BEDROOM, 1 BATH*
+@ collegestation:berkeley-house | https://berkeley-house.com/rates-floorplans/ | per-person | installment | e | 2027–28
+4 Bedroom, 4 Bath | 4 | 4 | | 679 | | 4 Bedroom, 4 Bath*
+3 Bedroom, 3 Bath | 3 | 3 | | 799 | | 3 Bedroom, 3 Bath*
+3 Bedroom, 3 Bath XL | 3 | 3 | | 809
+4 Bedroom, 4 Bath XL | 4 | 4 | | 815
+2 Bedroom, 2 Bath | 2 | 2 | | 949 | | 2 Bedroom, 2 Bath*
+2 Bedroom, 2 Bath XL | 2 | 2 | | 1035
+1 Bedroom, 1 Bath | 1 | 1 | | 1365
+@ collegestation:ever-college-station | https://evercollegestation.com/floor-plans/ | per-person | installment | s |
+S1 | 0 | 1 | 416 | 1999
+S2 | 0 | 1 | 387 | 1929
+A1 | 1 | 1 | 484 | 2279
+A2 | 1 | 1 | 548 | 2179
+B1 | 2 | 2 | 757 | 1459
+B1.2 | 2 | 2 | 746 | 1469
+B2 | 2 | 2 | 806 | 1489
+B2.1 | 2 | 2 | 805 | 1499
+C1 | 3 | 3 | 1009 | 1449
+D1 | 4 | 4 | 1251 | 1129
+D2 | 4 | 4 | 1268 | 1089
+D3 | 4 | 4 | 1292 | 1219
+D4 | 4 | 4 | 1324 | 1209
+D5 | 4 | 4 | 1526 | 1239
+E1 | 5 | 5 | 1505 | 999
+E2 | 5 | 5 | 1586 | 1139
+@ collegestation:the-lofts | https://www.loftsatwolfpen.com/ | per-person | month | s | Fall 2027
+A1 | 1 | 1 | 612 | 1379
+A1 Renovated | 1 | 1 | 612 | 1479 | | A1
+B1 | 2 | 2 | 950 | 899
+B1 Renovated | 2 | 2 | 950 | 979 | | B1
+C1 | 3 | 3 | 1223 | 789
+@ collegestation:the-woodlands-of-college-station | https://www.woodlandsofcollegestation.com/faq | per-person | month | s | 2027–28
+2 Bedroom Garden/Flat | 2 | | | 799 | | Garden
+2 Bedroom Townhome | 2 | | | 825 | | Townhome
+2 Bedroom Cottage | 2 | | | 849 | | Cottage
+3 Bedroom Townhome | 3 | | | 725 | | Townhome
+3 Bedroom Flat | 3 | | | 740 | | Flat
+4 Bedroom Garden | 4 | | | 615 | | Garden
+@ collegestation:wolf-creek-condos | https://wolfcreekcondos.com/floorplans/ | per-person | month | e |
+Comal | 2 | 2 | | 835
+Bandara | 2 | 2 | | 747
+Aransas | 2 | 2 | | 797
+Condo | 3 | 3 | | 663
+@ collegestation:charleston | https://charleston-mills.com/faq/ | per-person | month | s |
+Magnolia | 3 | 3 | 1580 | 905 | | Magnolia from
+Palmetto | 4 | 4 | 1867 | 890 | | Magnolia from
+Cypress | 4 | 4.5 | 1903 | 915 | | Magnolia from
+@ collegestation:the-harbor-at-the-barracks | https://theharborbcs.com/ | per-person | month | s | Fall 2027
+Lady Bird | 2 | 2 | 918 | 1200
+Grapevine | 3 | 3 | 1181 | 795
+Belton | 3 | 3 | 1189 | 820
+Conroe | 4 | 4 | 1517 | 695
+@ collegestation:hunters-point | https://www.hunterspointapts.com/ | per-unit | month | s |
+1 Bedroom | 1 | | | 699 | | 1 bed
+2 Bedroom | 2 | | | 899 | | 2 bed
+@ collegestation:holik-square | https://979rent.com/community/holik-square/ | per-unit | month | e |
+1 Bedroom, 1 Bath | 1 | 1 | 900 | 875 | | 900
+2 Bedroom, 1 Bath | 2 | 1 | 1050 | 985 | | 1,050
+@ collegestation:broadmoor-apartments | bleisek.com | per-unit | month | e |
+2 Bedroom, 1 Bath | 2 | 1 | 565 | 800 | 875 | 565
+@ collegestation:cole-apartments | bleisek.com | per-unit | month | e |
+2 Bedroom, 1 Bath | 2 | 1 | 758 | 850 | 925 | 758
+@ collegestation:baker-oaks-apartments | bleisek.com/baker-oaks | per-unit | month | e |
+2 Bedroom, 1 Bath | 2 | 1 | 699 | 800 | 925 | 699
+@ collegestation:arbors-on-31st | equitybcs.com | per-unit | month | e |
+1 Bedroom, 1 Bath | 1 | 1 | | 750 | 780 | $750
+2 Bedroom, 1 Bath | 2 | 1 | | 790 | 835 | $790
+2 Bedroom, 2 Bath | 2 | 2 | | 835 | | $835
+@ collegestation:207-lynn-townhomes | patriarchpm.com | per-unit | month | e |
+4 Bedroom Townhome | 4 | 4.5 | 1860 | 2995 | | $2,995
+@ collegestation:tabor-road-apartments | patriarchpm.com | per-unit | month | e |
+4 Bedroom, 4.5 Bath | 4 | 4.5 | 1847 | 1995 | | $1,995
+@ collegestation:pershing-pointe-villas | https://www.pershingpointe.com/ | per-unit | month | e | 2027–28
+3 Bedroom, 3.5 Bath Townhome | 3 | 3.5 | | 2600 | | 3 Bed/3.5 Bath Townhome
+4 Bedroom, 4.5 Bath Townhome | 4 | 4.5 | | 3000 | | 4 Bed/4.5 Bath Townhome
+5 Bedroom, 5.5 Bath Townhome | 5 | 5.5 | | 3800 | | 5 Bed/5.5 Bath Townhome
+5 Bedroom, 5.5 Bath Stand Alone | 5 | 5.5 | | 3800 | | Stand Alone
+Pershing Place 4 Bedroom, 4.5 Bath | 4 | 4.5 | | 3300 | | Pershing Place
+@ collegestation:flats-on-12 | https://www.flatson12.com/ | per-unit | month | s |
+The Essential | 1 | 1 | 598 | 755
+The Link | 2 | 1 | 799 | 887
+The Trio | 3 | 2 | 1190 | 1393
+@ lubbock:park-tower-apartments | https://www.parktowerlubbock.com/ | per-unit | month | e |
+1 Bedroom, 1 Bath | 1 | 1 | 778 | 870 | 1015 | 1 Bed / 1 Bath
+2 Bedroom, 2 Bath | 2 | 2 | 1300 | 1185 | 1310 | 2 Bed / 2 Bath
+3 Bedroom, 3 Bath | 3 | 3 | 2272 | 1610 | | 3 Bed / 3 Bath
+@ lubbock:the-baron-apartments | https://firewatermanagement.com/barron | per-unit | month | e |
+Studio | 0 | | | 650
+3 Bedroom, 2 Bath | 3 | 2 | | 1100 | | 3 bed/2 bath
+@ lubbock:the-dax-apartments | https://firewatermanagement.com/dax | per-unit | month | e |
+1 Bedroom, 1 Bath | 1 | 1 | | 699 | | 1 bed/1 bath
+2 Bedroom, 1 Bath | 2 | 1 | | 875 | | 2 bed/1 bath
+@ lubbock:the-canyon-apartments | https://www.livingthecanyonlife.com/ | per-unit | month | s |
+1 Bedroom, 1 Bath | 1 | 1 | 668 | 800 | | One Bedroom, One Bathroom
+2 Bedroom, 2 Bath | 2 | 2 | 954 | 925 | | Two Bedroom, Two Bathroom
+2 Bedroom, 1 Bath | 2 | 1 | 888 | 900 | | Two Bedroom, One Bathroom
+@ lubbock:the-que-apartments | https://www.queapts.com/ | per-unit | month | e |
+Studio | 0 | 1 | 280 | 636
+Deluxe Studio | 0 | 1 | 380 | 736
+1 Bedroom, 1 Bath | 1 | 1 | 540 | 886 | | 1 Bed, 1 Bath
+@ lubbock:courtyards-by-the-lake | https://lubbockcourtyardapartments.com/ | per-unit | month | e |
+1 Bedroom, 1 Bath | 1 | 1 | | 700 | 810 | 1 Bed | 1 Bath
+2 Bedroom, 1 Bath | 2 | 1 | 814 | 810 | 950 | 814 sf
+2 Bedroom, 1 Bath | 2 | 1 | 873 | 810 | 950 | 873 sf
+3 Bedroom, 2 Bath | 3 | 2 | 1015 | 1015 | 1100 | 1015 sf
+@ lubbock:courtyard-villas | https://lubbockcourtyardapartments.com/ | per-unit | month | e |
+1 Bedroom, 1 Bath | 1 | 1 | 701 | 740 | 825 | 701 sf
+2 Bedroom, 1 Bath | 2 | 1 | 853 | 885 | 970 | 853 sf
+@ lubbock:centre-suites-at-overton-park | https://www.thecentresuites.com/ | per-person | month | e |
+Centre 3x3 Large Loft | 3 | 3 | 1687 | 755 | 825
+Suites 3x3 Loft | 3 | 3 | | 730 | 800
+Centre 3x3 Loft | 3 | 3 | 1673 | 745 | 815
+@ lubbock:the-collective-at-lubbock | https://www.collectivelubbock.com/ | per-person | installment | s |
+4×4.5 Lodge | 4 | 4.5 | 1787 | 685
+4×4 Manor | 4 | 4 | 1632 | 635
+3×3 Cottage | 3 | 3 | 1515 | 785
+@ orlando:pavilion-at-lake-eve | https://www.willowbridgepc.com/properties/pavilion-at-lake-eve-orlando-fl | per-unit | month | s |
+Park | 0 | 1 | 656 | 1450
+Copeland | 1 | 1 | 773 | 1463
+Highland | 1 | 1 | 782 | 1511
+Buchanan | 2 | 2 | 1132 | 1732
+Fairview | 3 | 2 | 1368 | 2042
+@ orlando:village-at-baldwin-park | https://www.villageatbaldwinpark.com/residences.html | per-unit | month | s |
+1A10 | 1 | | 756 | 1956
+1B10 | 1 | | 870 | 2076
+1D10 | 1 | | 892 | 2076
+1C10 | 1 | | 873 | 2154
+1B15 | 1 | | 1037 | 2426
+2A20 | 2 | | 1180 | 2266
+3A20 | 3 | | 1348 | 2666
+3B20 | 3 | | 1376 | 2712
+3A25 | 3 | | 1669 | 3150
+@ orlando:the-lofts-orlando | https://www.theloftsorlando.com/floor-plans/ | per-person | installment | s |
+1x1 | 1 | 1 | 604 | 1779
+1x1L | 1 | 1 | 715 | 1829
+2x1 Renovated | 2 | 1 | 716 | 1099 | | 2x1 - Renovated
+2x2 Renovated | 2 | 2 | 746 | 1109
+3x3 Renovated | 3 | 3 | 1122 | 1009
+4x2 Flat Renovated | 4 | 2 | 1292 | 859
+4x2 Loft Renovated | 4 | 2 | 1192 | 859
+4x4 Renovated | 4 | 4 | 1432 | 919
+@ orlando:arden-villas | https://www.ardenvillasorlando.com/floor-plans | per-person | month | s |
+A1 | 0 | 1 | 400 | 1190
+A1 Furnished | 0 | 1 | 400 | 1190
+A2 | 1 | 1 | 850 | 1470
+B1 | 2 | 2 | 1250 | 1020
+B2 | 2 | 2 | 1300 | 1010
+B3 | 2 | 2 | 1300 | 980
+C1 | 3 | 3 | 1700 | 910
+C2 | 3 | 3 | 1700 | 920
+@ sanmarcos:527-west-san-antonio-street | vancejelliottrealty.com | per-unit | month | e |
+Efficiency | 0 | 1 | 540 | 1100 | | 540
+@ sanmarcos:915-917-sagewood-trail | vancejelliottrealty.com | per-unit | month | e |
+3 Bedroom, 3.5 Bath | 3 | 3.5 | | 1800 | | $1,800
+@ sanmarcos:909-911-sagewood-trail | vancejelliottrealty.com | per-unit | month | e |
+3 Bedroom, 3.5 Bath | 3 | 3.5 | 1365 | 1800 | | 1,365
+@ sanmarcos:101-103-cedargrove | vancejelliottrealty.com | per-unit | month | e |
+3 Bedroom, 3.5 Bath | 3 | 3.5 | | 1850 | | $1,850
+@ sanmarcos:106-ladybird-lane | vancejelliottrealty.com | per-unit | month | e |
+2 Bedroom, 1 Bath | 2 | 1 | 750 | 1100 | | 750
+@ sanmarcos:penwick-square-605-west-san-antonio | vancejelliottrealty.com | per-unit | month | e |
+3 Bedroom, 1.5 Bath | 3 | 1.5 | | 1300 | | $1,300
+@ sanmarcos:220-222-craddock-avenue | vancejelliottrealty.com | per-unit | month | e |
+3 Bedroom, 2.5 Bath | 3 | 2.5 | | 1900 | | $1,900
+@ sanmarcos:hawthorne-at-blanco-riverwalk | https://hawthorneatblancoriverwalk.com/floor-plans/ | per-unit | month | s |
+Aqua | 1 | 1 | 749 | 1132
+Current | 1 | 1 | 786 | 1150
+Ford | 2 | 2 | 1049 | 1300
+Valley | 3 | 2 | 1329 | 1780
+@ sanmarcos:the-summit-apartments | https://www.thesummitsanmarcos.com/ | per-unit | month | e |
+A1 | 1 | 1 | 481 | 825 | 835
+A2 | 1 | 1 | 575 | 840 | 850
+A3 | 1 | 1 | 658 | 865 | 875
+B1 | 2 | 2 | 883 | 1085 | 1095
+B2 | 2 | 2 | 917 | 1140 | 1150
+@ sanmarcos:cottages-at-san-marcos | https://www.cottagesatsanmarcos.com/apartments | per-person | month | s |
+C1 Duplex | 3 | 3 | 1313 | 905
+C2 Cottage | 3 | 3 | 1313 | 920
+D1 Cottage | 4 | 4 | 1451 | 940
+E1 Duplex | 5 | 5 | 1831 | 825
+E2 Cottage | 5 | 5 | 1831 | 820
+F1 Duplex | 6 | 6 | 3042 | 775
+F2 Triplex | 6 | 6 | 3042 | 770
+F3 Cottage | 6 | 6 | 3042 | 765
+@ sanmarcos:elevation-on-post | https://www.elevationonpostroad.com/ | per-person | month | s |
+1x1 With Study | 1 | 1 | 850 | 1338 | | 1,338
+B1 | 2 | 1 | 850 | 669
+C1 | 3 | 3 | 1200 | 624
+@ denton:the-retreat-at-denton | https://retreatdenton.landmark-properties.com/floorplans/ | per-person | installment | s |
+Birchmore | 2 | 2.5 | 1398 | 985
+Milledge 3 | 3 | 3 | 1395 | 815
+Oakview | 3 | 3 | 1500 | 815
+Thornberry | 4 | 4 | 1684 | 745
+Mulberry | 4 | 4.5 | 1980 | 589
+Stafford | 4 | 4.5 | 2332 | 735
+Springmore | 4 | 4.5 | 2000 | 775
+Lumpkin A | 4 | 4 | 1772 | 685
+@ urbanachampaign:211-e-clark | https://www.greenstrealty.com/properties/profile/211-e-clark-st | per-unit | month | e | August 2027
+2 Bedroom | 2 | 1 | 700 | 1200
+4 Bedroom, 1 Bath | 4 | 1 | 950 | 1800 | | 4 Bedroom/1 Bath
+@ urbanachampaign:201-w-green | https://www.greenstrealty.com/properties/profile/201-w-green-st | per-unit | month | e | August 2027
+1 Bedroom | 1 | 1 | 543 | 1350 | 1400
+2 Bedroom | 2 | 2 | 760 | 1750
+@ westlafayette:village-west | https://www.livevillagewest.com/floorplans/ | per-person | month | s | 2027–28
+2x1 | 2 | 1 | 1013 | 805
+3x2 | 3 | 2 | 1392 | 605
+4x2 | 4 | 2 | 1435 | 550
