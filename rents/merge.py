@@ -64,6 +64,9 @@ def segs(label):
     parts = [label, *label.split(' · ')]
     parts += [re.sub(r'\(.*?\)', '', x) for x in parts] + [x.rsplit(' - ', 1)[1] for x in parts if re.match(r'\d ?BR.* - ', x)]
     return {norm(x) for x in parts} - {''}
+def size(label):
+    m = re.search(r'([\d,]+) sq ft', label)
+    return int(m[1].replace(',', '')) if m else None
 nobath = lambda t: re.sub(r'[\d.]+bath', '', norm(t))
 
 def label_of(p):
@@ -105,7 +108,7 @@ def machine():
                 if pid == 'sanmarcos:union-san-marcos': row['starting'] = False
                 if pid == 'orlando:bella-nova-jubilee-park':
                     row.update(starting=False, rentHigh=p.get('rentHigh'), term=p['term'].replace('months', 'month lease'), scope='base rent')
-                key = (norm(name), p['rent'])
+                key = (norm(name), p['rent'], p.get('sqft'))
                 if key in seen: continue
                 seen.add(key); rows.append(row)
             if rows and (pid not in out or x['checked'] > out[pid]['checked'] or len(rows) > len(out[pid]['plans'])):
@@ -141,9 +144,11 @@ for pid in sorted(new):
         kept += unread; gone = [o for o in gone if o not in unread]
     offers, prevs = [], {}
     for p in plans:
-        hits = sorted((o for o in gone if norm(p['name']) in segs(o['label'])), key=lambda o: (o['amount'] == p['rent'], len(o['label'])))
+        twin = any(norm(q['name']) == norm(p['name']) and q.get('sqft') != p.get('sqft') for q in plans)  # same name, another size
+        fits = lambda o: not twin or size(o['label']) == (round(p['sqft']) if p.get('sqft') else None)
+        hits = sorted((o for o in gone if norm(p['name']) in segs(o['label'])), key=lambda o: (fits(o), o['amount'] == p['rent'], len(o['label'])))
         prev = hits[-1] if hits else None
-        label = prev['label'] if prev and ('sq ft' in prev['label'] or not p.get('sqft')) else label_of(p)
+        label = prev['label'] if prev and fits(prev) and ('sq ft' in prev['label'] or not p.get('sqft')) else label_of(p)
         o = {'label': label, 'amount': p['rent'], 'basis': p['basis'], 'period': p['period'],
              'starting': bool(p.get('starting')), 'checked': checked, 'source': p['source']}
         if p.get('rentHigh') and p['rentHigh'] > p['rent'] and not o['starting']: o['amountHigh'] = p['rentHigh']
