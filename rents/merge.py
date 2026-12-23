@@ -17,13 +17,14 @@ WRITE = '--write' in sys.argv
 
 SKIP = {  # guide already holds something newer, richer or same-day
     'lubbock:centre-suites-at-overton-park', 'sanmarcos:avelyn-san-marcos', 'sanmarcos:sendero-trace',
-    'orlando:hawthorne-groves', 'orlando:parkside-at-avalon-park'}
+    'orlando:hawthorne-groves', 'orlando:parkside-at-avalon-park',
+    'sanmarcos:915-917-sagewood-trail'}  # $1,599 on the operator's "available now" page; the stored page is last August's $1,800
 DROP = {  # (property, plan name regex): income-restricted programmes, stale terms, implausible or fee-inclusive rows
     'denton:the-beverley': r'-PFC$', 'denton:elan-denton': r'\.P\d\d$', 'denton:starlite-denton': r'^B2$',
     'denton:university-place-denton': r'^A2$', 'collegestation:rev': r'- E[12]$',
     'sanmarcos:union-san-marcos#schema': r'.', }
 PER_PERSON = {'orlando:vale-east', 'westlafayette:chauncey-square', 'sanmarcos:union-san-marcos'}
-PER_BEDROOM = {'sanmarcos:cheatham-street-flats'}
+PER_BEDROOM = {'sanmarcos:cheatham-street-flats', 'collegestation:university-heights'}
 INSTALLMENT = {'sanmarcos:union-san-marcos'}
 KEEP_UNREAD = {  # the page read lists only some plans, so plans it does not mention keep their earlier row
     'collegestation:flats-on-12', 'collegestation:the-lofts', 'collegestation:rev', 'lubbock:the-collective-at-lubbock'}
@@ -33,7 +34,7 @@ OTHER_SITE_OUT = {  # older rows from another site for a plan the operator now p
     'collegestation:holik-square': r'^[12] Bedroom / 1 Bath', 'collegestation:hunters-point': r'^[12] Bedroom ·',
     'collegestation:the-lofts': r'^(A1|B1|C1) ·|^(A2|B[2356]|D[12]) · \dx', 'collegestation:wolf-creek-condos': r'Aransas|Bandera|Comal|3X3'}
 RENAME = {'collegestation:wolf-creek-condos': {'Comal': '2X2 Condo Comal', 'Bandara': '2X2 Condo Bandera', 'Aransas': '2X2 Condo Aransas', 'Condo': '3X3 Condo'}}
-TERM = {'collegestation:ever-college-station': 'Fall 2027', 'sanmarcos:union-san-marcos': None}
+TERM = {'collegestation:ever-college-station': 'Fall 2027', 'collegestation:university-heights': 'Fall 2027', 'sanmarcos:union-san-marcos': None}
 TITLES = {  # the page shows each drawing directly above its plan name
     'sanmarcos:the-summit-apartments': {f'FLOOR PLANTS-0{i}.png': n for i, n in enumerate(('A1', 'A2', 'A3', 'B1', 'B2'), 1)}}
 
@@ -85,7 +86,7 @@ def machine():
             rows, seen = [], set()
             for p in plans:
                 if drop and re.search(drop, p['name']): continue
-                name = p['name'].strip().replace('Flat- Phase', 'Flat - Phase')
+                name = re.sub(r'\s*–\s*University Heights$', '', p['name'].strip()).replace('Flat- Phase', 'Flat - Phase')
                 note = p.get('note') or ''
                 if 'Full 2 Bedroom' in note: continue
                 beds, baths = p.get('beds'), p.get('baths')

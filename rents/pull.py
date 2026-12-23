@@ -17,8 +17,10 @@ from stored import central_day, registry
 
 WORKER = HERE.parent / 'worker'
 COLLECTOR = 'https://field-guide-raw-data.sulayman-bowles.workers.dev'
-CURRENT = ("SELECT p.source_id, p.last_seen, p.last_hash, p.rents FROM price_sets p "
-           "JOIN bodies b ON b.hash = p.last_hash WHERE p.superseded_at IS NULL AND p.rent_count > 0")
+# The collector keeps a page only when its prices change, so the last page seen may not be stored. The kept one shows the same amounts.
+CURRENT = ("SELECT p.source_id, p.last_seen, COALESCE(seen.hash, kept.hash) AS page, p.rents FROM price_sets p "
+           "LEFT JOIN bodies seen ON seen.hash = p.last_hash LEFT JOIN bodies kept ON kept.hash = p.body_hash "
+           "WHERE p.superseded_at IS NULL AND p.rent_count > 0")
 
 def query(sql):
     done = subprocess.run([os.environ.get('WRANGLER', 'wrangler'), 'd1', 'execute', 'RAW', '--config', 'wrangler.jsonc',
@@ -33,21 +35,22 @@ def download(hashes, folder):
 
 def main(work):
     bodies = work / 'bodies'; bodies.mkdir(parents=True, exist_ok=True)
-    sets = query(CURRENT)
+    current = query(CURRENT)
+    sets = [s for s in current if s['page']]
     (work / 'sets.json').write_text(json.dumps(sets))
-    need = {s['last_hash'] for s in sets if not (bodies / s['last_hash']).exists()}
+    need = {s['page'] for s in sets if not (bodies / s['page']).exists()}
     if need: download(need, bodies)
 
     sources, out, count = registry(), [], collections.Counter()
     for s in sets:
         source = sources.get(s['source_id'])
         if not source: continue
-        kind, plans = plan_rents.read((bodies / s['last_hash']).read_text(encoding='utf-8', errors='replace'))
+        kind, plans = plan_rents.read((bodies / s['page']).read_text(encoding='utf-8', errors='replace'))
         out.append({'url': source['url'], 'ids': source['property_ids'], 'checked': central_day(s['last_seen']),
-                    'kind': kind, 'plans': plans, 'hash': s['last_hash']})
+                    'kind': kind, 'plans': plans, 'hash': s['page']})
         count[kind or 'no reader', 'priced' if any(p['rent'] for p in plans) else 'no plan price'] += 1
     (work / 'read.json').write_text(json.dumps(out, indent=1))
-    print(f'{len(sets)} pages, {len(need)} downloaded')
+    print(f'{len(sets)} of {len(current)} current pages are stored, {len(need)} downloaded')
     for key, n in sorted(count.items()): print(f'  {n:4} {" · ".join(key)}')
 
 if __name__ == '__main__':

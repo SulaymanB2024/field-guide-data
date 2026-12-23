@@ -1,17 +1,17 @@
 # @ property | page | basis | period | starting(s)/exact(e) | term
 # name | beds | baths | sqft | rent | rentHigh | anchor on page (when it differs from the name)
 @ collegestation:university-trails | https://www.utrailscollegestation.com/floor-plans/ | per-person | month | s | Fall 2027
-1×1 | 1 | 1 | 630 | 1175
+1×1 | 1 | 1 | 630 | 1185
 2×2 | 2 | 2 | 885 | 760
 3×3 Premium | 3 | 3 | 1120 | 700
 3×3 | 3 | 3 | 1120 | 675
 3x3L Premium | 3 | 3 | 1211 | 730
-4×4 | 4 | 4 | 1399 | 645
+4×4 | 4 | 4 | 1399 | 655
 4x4L Premium | 4 | 4 | 1450 | 690
 @ collegestation:holleman-crossing | https://www.hollemancrossing.com/floor-plans/ | per-person | month | s |
 A1 | 1 | 1 | 497 | 1164
-B1 | 2 | 2 | 780 | 764
-B2 | 2 | 2 | 758 | 754
+B1 | 2 | 2 | 780 | 759
+B2 | 2 | 2 | 758 | 749
 D1 | 4 | 4 | 1252 | 659
 @ collegestation:ion-college-station | https://ion-collegestation.com/rates-floorplans/ | per-person | installment | e | 2027–28
 6 Bedroom, 6 Bath | 6 | 6 | | 999
@@ -162,21 +162,22 @@ Centre 3x3 Loft | 3 | 3 | 1673 | 745 | 815
 4×4 Manor | 4 | 4 | 1632 | 635
 3×3 Cottage | 3 | 3 | 1515 | 785
 @ orlando:pavilion-at-lake-eve | https://www.willowbridgepc.com/properties/pavilion-at-lake-eve-orlando-fl | per-unit | month | s |
-Park | 0 | 1 | 656 | 1450
-Copeland | 1 | 1 | 773 | 1463
-Highland | 1 | 1 | 782 | 1511
-Buchanan | 2 | 2 | 1132 | 1732
+Park | 0 | 1 | 656 | 1390
+Copeland | 1 | 1 | 773 | 1444
+Highland | 1 | 1 | 782 | 1478
+Buchanan | 2 | 2 | 1132 | 1713
 Fairview | 3 | 2 | 1368 | 2042
 @ orlando:village-at-baldwin-park | https://www.villageatbaldwinpark.com/residences.html | per-unit | month | s |
-1A10 | 1 | | 756 | 1956
-1B10 | 1 | | 870 | 2076
-1D10 | 1 | | 892 | 2076
-1C10 | 1 | | 873 | 2154
-1B15 | 1 | | 1037 | 2426
-2A20 | 2 | | 1180 | 2266
+1A10 | 1 | | 756 | 1975
+1B10 | 1 | | 870 | 2096
+1D10 | 1 | | 892 | 2096
+1C10 | 1 | | 873 | 2175
+1A15 | 1 | | 934 | 2317
+1A15 Premier | 1 | | 934 | 2382
+1B15 | 1 | | 1037 | 2449
+2A20 | 2 | | 1180 | 2320
 3A20 | 3 | | 1348 | 2666
-3B20 | 3 | | 1376 | 2712
-3A25 | 3 | | 1669 | 3150
+3B20 | 3 | | 1376 | 2637
 @ orlando:the-lofts-orlando | https://www.theloftsorlando.com/floor-plans/ | per-person | installment | s |
 1x1 | 1 | 1 | 604 | 1779
 1x1L | 1 | 1 | 715 | 1829
@@ -210,10 +211,11 @@ Efficiency | 0 | 1 | 540 | 1100 | | 540
 @ sanmarcos:220-222-craddock-avenue | vancejelliottrealty.com | per-unit | month | e |
 3 Bedroom, 2.5 Bath | 3 | 2.5 | | 1900 | | $1,900
 @ sanmarcos:hawthorne-at-blanco-riverwalk | https://hawthorneatblancoriverwalk.com/floor-plans/ | per-unit | month | s |
-Aqua | 1 | 1 | 749 | 1132
-Current | 1 | 1 | 786 | 1150
+Brook | 1 | 1 | 886 | 1247
+Aqua | 1 | 1 | 749 | 1100
+Current | 1 | 1 | 786 | 1112
 Ford | 2 | 2 | 1049 | 1300
-Valley | 3 | 2 | 1329 | 1780
+Valley | 3 | 2 | 1329 | 1750
 @ sanmarcos:the-summit-apartments | https://www.thesummitsanmarcos.com/ | per-unit | month | e |
 A1 | 1 | 1 | 481 | 825 | 835
 A2 | 1 | 1 | 575 | 840 | 850
@@ -234,14 +236,14 @@ F3 Cottage | 6 | 6 | 3042 | 765
 B1 | 2 | 1 | 850 | 669
 C1 | 3 | 3 | 1200 | 624
 @ denton:the-retreat-at-denton | https://retreatdenton.landmark-properties.com/floorplans/ | per-person | installment | s |
-Birchmore | 2 | 2.5 | 1398 | 985
-Milledge 3 | 3 | 3 | 1395 | 815
-Oakview | 3 | 3 | 1500 | 815
-Thornberry | 4 | 4 | 1684 | 745
-Mulberry | 4 | 4.5 | 1980 | 589
-Stafford | 4 | 4.5 | 2332 | 735
-Springmore | 4 | 4.5 | 2000 | 775
-Lumpkin A | 4 | 4 | 1772 | 685
+Birchmore | 2 | 2.5 | 1398 | 1110
+Milledge 3 | 3 | 3 | 1395 | 955
+Oakview | 3 | 3 | 1500 | 920
+Thornberry | 4 | 4 | 1684 | 875
+Mulberry | 4 | 4.5 | 1980 | 915
+Stafford | 4 | 4.5 | 2332 | 855
+Springmore | 4 | 4.5 | 2000 | 870
+Lumpkin A | 4 | 4 | 1772 | 820
 @ urbanachampaign:211-e-clark | https://www.greenstrealty.com/properties/profile/211-e-clark-st | per-unit | month | e | August 2027
 2 Bedroom | 2 | 1 | 700 | 1200
 4 Bedroom, 1 Bath | 4 | 1 | 950 | 1800 | | 4 Bedroom/1 Bath

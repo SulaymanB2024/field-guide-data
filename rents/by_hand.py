@@ -64,7 +64,7 @@ def main(work):
     for s in json.loads((work / 'sets.json').read_text()):
         source = sources.get(s['source_id'])
         if source:
-            body = (work / 'bodies' / s['last_hash']).read_text(encoding='utf-8', errors='replace')
+            body = (work / 'bodies' / s['page']).read_text(encoding='utf-8', errors='replace')
             pages.append((source['url'], source['property_ids'], central_day(s['last_seen']), plain(visible(body))))
     out, problems = check((HERE / 'by_hand.txt').read_text().splitlines(), pages)
     (work / 'by_hand.json').write_text(json.dumps(out, indent=1, ensure_ascii=False))

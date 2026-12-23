@@ -15,7 +15,7 @@ python3 rents/test_rents.py
 - `by_hand.txt` holds rents from pages a script can't read. A line is used only while its amount still sits beside its plan on the latest stored page.
 - `merge.py` never replaces a row the guide checked on the same day or later. The tables at its top record which places are priced per person, which rows are left out and why.
 
-A guide's older plan list (`plans` in its `data/housing.json` or `data/housing-evidence.json`) overrides these rents on the page. After a build, check that each changed listing shows its new rents.
+A guide's older plan list (`plans` in its `data/housing.json`, `data/housing-evidence.json` or `data/housing/lease-offers.json`) overrides these rents on the page. After a build, check that each changed listing shows its new rents.
 
 Before each run, read the preview: a property that is new to the tables may be priced per person while its page data only says "price".
 
