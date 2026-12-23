@@ -3,7 +3,6 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
-import {gzipSync} from 'node:zlib';
 import approved from './approved-housing-sources.json' with {type: 'json'};
 import app from './worker.mjs';
 import {accFloorplanFormat, capture, nextDue} from './capture.mjs';
@@ -550,35 +549,6 @@ test('a page store that fails costs the copy of a page, not its prices', async t
   const retried = await observe(t, setup, [page(pricedPage('1,000'))]);
   assert.ok(retried.runs.at(-1).body_hash, 'the next check keeps the page');
   assert.equal(retried.sets.length, 1);
-});
-
-test('older page copies move out of D1 only after the copy reads back intact', async () => {
-  const {db, env, request, post} = fixture();
-  const pages = Array.from({length: 12}, (unused, index) => `<p>Page ${index}</p>`.repeat(index + 1));
-  const hashes = pages.map(text => createHash('sha256').update(text).digest('hex'));
-  const add = db.prepare('INSERT INTO bodies(hash, data, byte_count, storage_bytes, encoding) VALUES (?, ?, ?, ?, ?)');
-  pages.forEach((text, index) => {
-    const data = index % 2 ? gzipSync(text) : Buffer.from(text);
-    add.run(hashes[index], data, text.length, data.length, index % 2 ? 'gzip' : 'identity');
-  });
-  const {unique_bytes: before} = db.prepare('SELECT unique_bytes FROM collector_state').get();
-  const inDatabase = () => db.prepare('SELECT COUNT(*) AS count FROM bodies WHERE length(data)>0').get().count;
-
-  const first = await (await post('move-pages')).json();
-  assert.deepEqual(first, {moved: 10, next_after: hashes.toSorted()[9]});
-  assert.equal(inDatabase(), 2);
-  const working = env.PAGES;
-  env.PAGES = {getByName: () => ({put: async () => {}, get: async () => gzipSync('damaged')})};
-  assert.equal((await post('move-pages?after=' + first.next_after)).status, 500);
-  assert.equal(inDatabase(), 2, 'a copy that differs leaves the original in place');
-  env.PAGES = working;
-  assert.equal((await (await post('move-pages?after=' + first.next_after)).json()).moved, 2);
-  assert.deepEqual(await (await post('move-pages')).json(), {moved: 0, next_after: null});
-  for (const [index, hash] of hashes.entries()) {
-    assert.equal(await (await request('/v1/admin/page/' + hash, {authenticated: true})).text(), pages[index]);
-  }
-  assert.equal(db.prepare('SELECT unique_bytes FROM collector_state').get().unique_bytes, before);
-  assert.ok(env.PAGES.stores.size > 1);
 });
 
 test('a page cut short by the daily budget does not register as a price change', async t => {

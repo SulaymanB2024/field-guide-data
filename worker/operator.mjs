@@ -88,14 +88,6 @@ if (action === 'register') {
     }
   }));
   console.log(JSON.stringify({saved: total}));
-} else if (action === 'move-pages') {
-  let after = source ?? '';
-  for (let moved = 0; after != null;) {
-    const result = await change('move-pages', {after});
-    moved += result.moved;
-    after = result.next_after;
-    console.log(JSON.stringify({moved, after}));
-  }
 } else {
   throw new Error('Unknown action.');
 }

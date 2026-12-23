@@ -441,9 +441,8 @@ async function prices(db, url, csvFor) {
   }, 200, true);
 }
 
-async function readPage(env, {hash, encoding, data}) {
-  const inline = new Uint8Array(data);
-  const stored = inline.length ? inline : await pageStore(env, hash).get(hash);
+async function readPage(env, {hash, encoding}) {
+  const stored = await pageStore(env, hash).get(hash);
   if (!stored) return null;
   const body = new Blob([stored]).stream();
   return encoding === 'gzip' ? body.pipeThrough(new DecompressionStream('gzip')) : body;
@@ -453,13 +452,13 @@ const privateFile = {'Content-Type': 'application/octet-stream', 'Content-Dispos
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'};
 
 async function pageByHash(env, hash) {
-  const row = await first(env.RAW, 'SELECT hash, encoding, data FROM bodies WHERE hash=?', hash);
+  const row = await first(env.RAW, 'SELECT hash, encoding FROM bodies WHERE hash=?', hash);
   const body = row && await readPage(env, row);
   return body ? new Response(body, {headers: privateFile}) : json({error: 'body_unavailable'}, 404);
 }
 
 async function download(env, id, publicData) {
-  const row = await first(env.RAW, `SELECT content_type, hash, encoding, data FROM runs
+  const row = await first(env.RAW, `SELECT content_type, hash, encoding FROM runs
     INNER JOIN bodies ON body_hash=hash WHERE runs.id=? AND (download_allowed=1 OR ?=0)`, id, Number(publicData));
   const body = row && await readPage(env, row);
   if (!body) return json({error: 'body_unavailable'}, 404);
@@ -595,20 +594,6 @@ async function setBudgets(db, params) {
   return json(result, result.busy ? 409 : 200);
 }
 
-// Moves page copies written before the page store existed out of D1. Each one is read back and checked first.
-async function movePages(env, after) {
-  const rows = await all(env.RAW, `SELECT hash, encoding, data FROM bodies WHERE hash>? AND length(data)>0 ORDER BY hash LIMIT 10`, after);
-  const checked = [];
-  for (const {hash, encoding, data} of rows) {
-    await pageStore(env, hash).put(hash, new Uint8Array(data).buffer);
-    const copy = await readPage(env, {hash, encoding, data: []});
-    if (await hashBytes(new Uint8Array(await new Response(copy).arrayBuffer())) !== hash) return json({error: 'copy_differs', hash}, 500);
-    checked.push(sql(env.RAW, `UPDATE bodies SET data=x'' WHERE hash=?`, hash));
-  }
-  if (checked.length) await env.RAW.batch(checked);
-  return json({moved: checked.length, next_after: rows.at(-1)?.hash ?? null});
-}
-
 async function admin(request, env, url) {
   const db = env.RAW;
   const params = url.searchParams;
@@ -625,7 +610,6 @@ async function admin(request, env, url) {
   if (request.method !== 'POST') return json({error: 'method_not_allowed'}, 405);
   if (url.pathname === '/v1/admin/budgets') return setBudgets(db, params);
   if (url.pathname === '/v1/admin/register') return register(request, db);
-  if (url.pathname === '/v1/admin/move-pages') return movePages(env, params.get('after') ?? '');
   if (sync) {
     const result = await tick(env, 'manual');
     return json(result, result.busy ? 409 : 200);
