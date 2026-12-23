@@ -7,9 +7,12 @@ const approvedIndex = new Map(approvedSources.map(source => [source.id, source])
 const priorityHousingIds = approvedSources.filter(source => source.format === accFloorplanFormat).map(source => source.id);
 const priorityHousingParams = priorityHousingIds.map(() => '?').join(', ');
 
-// The account's plan includes 5 GB of D1 across every database. This collector may use 2 GB of it for page bodies.
-// When that is full, bodies stop and price history continues.
-const storageLimit = 2_000_000_000;
+// Limits that fit Cloudflare's free plan. Page copies live in four objects of up to 1 GB each, inside the 5 GB an account gets.
+// When they are full, page copies stop and price history continues.
+const storageLimit = 3_500_000_000;
+const pageStores = 4;
+// D1 stops at 500 MB per database. Checks stop before that, so what is stored stays readable and correctable.
+const databaseLimit = 450_000_000;
 const bodyRefresh = 60 * 86_400_000;
 const budgetCaps = {
   origin_requests_per_day: [1, 2400],
@@ -67,11 +70,12 @@ async function withLease(db, work) {
 }
 
 async function getBudget(db, utcDay) {
-  const row = await first(db, `SELECT unique_bytes, COALESCE(origin_requests, 0) AS origin_requests,
+  const {results: [row], meta} = await sql(db, `SELECT unique_bytes, COALESCE(origin_requests, 0) AS origin_requests,
     COALESCE(captured_bytes, 0) AS captured_bytes, origin_requests_per_day, captured_bytes_per_day
     FROM collector_state
-    LEFT JOIN daily_usage ON utc_day=? WHERE id=1`, utcDay);
+    LEFT JOIN daily_usage ON utc_day=? WHERE id=1`, utcDay).all();
   return {
+    databaseFull: meta.size_after >= databaseLimit,
     bytes: row.captured_bytes_per_day - row.captured_bytes,
     storage: Math.max(0, storageLimit - row.unique_bytes),
     requests: row.origin_requests_per_day - row.origin_requests,
@@ -93,9 +97,20 @@ async function admitRequest(db, utcDay, hostname, sameChain, limit) {
   return Boolean(admitted);
 }
 
+const pageStore = (env, hash) => env.PAGES.getByName('pages-' + parseInt(hash[0], 16) % pageStores, {locationHint: 'enam'});
+
+async function storePage(env, hash, data) {
+  try {
+    await pageStore(env, hash).put(hash, data);
+    return true;
+  } catch (error) {
+    console.error(JSON.stringify({event: 'page_not_stored', hash, error: error.name}));
+    return false;
+  }
+}
+
 // One price_sets row covers a run of checks that showed the same amounts. A new row starts when the amounts change.
-async function trackPrices(db, source, result, id, finished) {
-  const current = await first(db, 'SELECT * FROM price_sets WHERE source_id=? AND superseded_at IS NULL', source.id);
+async function trackPrices(db, source, result, id, finished, current) {
   if (result.outcome === 'unchanged') {
     if (current && current.last_hash !== result.bodyHash) {
       result.bodyHash = null;
@@ -124,7 +139,8 @@ async function trackPrices(db, source, result, id, finished) {
   };
 }
 
-async function record(db, source, state, result, job, mode, started, utcDay, storage) {
+async function record(env, source, state, result, job, mode, started, utcDay, storage) {
+  const db = env.RAW;
   const id = crypto.randomUUID();
   const finished = Date.now();
   const statements = [];
@@ -132,19 +148,24 @@ async function record(db, source, state, result, job, mode, started, utcDay, sto
   // A page cut at the fixed response limit is comparable from day to day. One cut short by an error or the daily budget is not.
   const usable = ['captured', 'unchanged'].includes(result.outcome) ||
     (result.outcome === 'partial' && result.bytes.length === responseLimit);
-  const prices = isLive && usable ? await trackPrices(db, source, result, id, finished) : null;
+  const [{results: [current]}, {results: [existing]}] = await db.batch([
+    sql(db, `SELECT id, signature, last_hash, body_hash, kept_at FROM price_sets
+      WHERE source_id=? AND superseded_at IS NULL`, source.id),
+    sql(db, 'SELECT hash FROM bodies WHERE hash=?', result.bodyHash ?? null),
+  ]);
+  const prices = isLive && usable ? await trackPrices(db, source, result, id, finished, current) : null;
   let kept = false;
   if (result.bytes?.length) {
-    const existing = await first(db, 'SELECT hash FROM bodies WHERE hash=?', result.bodyHash);
     kept = Boolean(existing);
     if (!existing && (isLive ? prices?.keep : true)) {
       const plain = result.bytes.buffer;
       const zipped = await new Response(new Blob([plain]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
       const useGzip = zipped.byteLength < plain.byteLength;
       const payload = useGzip ? zipped : plain;
-      kept = payload.byteLength <= storage;
-      if (kept) statements.push(sql(db, 'INSERT INTO bodies(hash, data, byte_count, storage_bytes, encoding) VALUES (?, ?, ?, ?, ?)',
-        result.bodyHash, payload, plain.byteLength, payload.byteLength, useGzip ? 'gzip' : 'identity'));
+      kept = payload.byteLength <= storage && await storePage(env, result.bodyHash, payload);
+      if (!kept && mode === 'import') return {skipped: 'page_store_unavailable'};
+      if (kept) statements.push(sql(db, `INSERT INTO bodies(hash, data, byte_count, storage_bytes, encoding) VALUES (?, x'', ?, ?, ?)`,
+        result.bodyHash, plain.byteLength, payload.byteLength, useGzip ? 'gzip' : 'identity'));
     }
     if (!kept) {
       result.detail = [result.detail, 'body_not_kept sha256:' + result.bodyHash].filter(Boolean).join('; ');
@@ -197,10 +218,12 @@ async function record(db, source, state, result, job, mode, started, utcDay, sto
   return {id, source_id: source.id, outcome: result.outcome, mode};
 }
 
-async function collect(db, source, state, mode, job, tickRequests) {
+async function collect(env, source, state, mode, job, tickRequests) {
+  const db = env.RAW;
   const now = Date.now();
   const utcDay = today(now);
   const budget = await getBudget(db, utcDay);
+  if (budget.databaseFull) return {skipped: 'database_full'};
   if (budget.bytes < minimumCaptureBudget || budget.requests <= 0) return {skipped: 'limit_reached'};
   const result = await capture(source, {
     state, archiveTime: job?.archive_time, budget: budget.bytes,
@@ -211,7 +234,7 @@ async function collect(db, source, state, mode, job, tickRequests) {
       return allowed;
     },
   });
-  return record(db, source, state, result, job, mode, now, utcDay, budget.storage);
+  return record(env, source, state, result, job, mode, now, utcDay, budget.storage);
 }
 
 const lookupSource = id => sourceIndex.get(id) ?? approvedIndex.get(id);
@@ -222,26 +245,33 @@ async function isEnrolled(db, id) {
 
 const withCadence = (source, state) => ({...source, minutes: state?.interval_minutes ?? source.minutes});
 
-async function tick(db, mode = 'scheduled') {
+// The free plan allows 50 D1 calls per run, and a batch counts as one. The busiest tick makes 40.
+async function tick(env, mode = 'scheduled') {
+  const db = env.RAW;
   return withLease(db, async now => {
-    if (mode === 'scheduled') {
-      await run(db, 'UPDATE collector_state SET last_tick_at=?, ticks=ticks+1 WHERE id=1', now);
-    }
-    const {sources_per_tick: maxAttempts} = await first(db, 'SELECT sources_per_tick FROM collector_state WHERE id=1');
     const tickRequests = {remaining: originAttemptsPerTick};
     const fixedIds = sources.map(source => source.id);
-    const [fixedStates, priorityStates, retryStates, enrolledStates] = await db.batch([
+    const isEnrolledSource = 'EXISTS (SELECT 1 FROM enrolled_sources WHERE enrolled_sources.id=source_state.id)';
+    const [settings, fixedStates, priorityStates, retryStates, enrolledStates, pacedHosts, queued] = await db.batch([
+      mode === 'scheduled'
+        ? sql(db, 'UPDATE collector_state SET last_tick_at=?, ticks=ticks+1 WHERE id=1 RETURNING sources_per_tick', now)
+        : sql(db, 'SELECT sources_per_tick FROM collector_state WHERE id=1'),
       sql(db, `SELECT ${stateColumns} FROM source_state
         WHERE id IN (${fixedIds.map(() => '?').join(', ')})`, ...fixedIds),
       sql(db, `SELECT ${stateColumns} FROM source_state
-        WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
+        WHERE paused=0 AND next_due<=? AND ${isEnrolledSource}
         AND id IN (${priorityHousingParams}) ORDER BY next_due, id`, now, ...priorityHousingIds),
       sql(db, `SELECT ${stateColumns} FROM source_state WHERE refusal_retry_days IS NOT NULL
         AND paused=1 AND pause_reason='access_denied' AND next_due<=? ORDER BY next_due, id LIMIT 20`, now),
       sql(db, `SELECT ${stateColumns} FROM source_state
-        WHERE id IN (SELECT id FROM enrolled_sources) AND paused=0 AND next_due<=?
+        WHERE paused=0 AND next_due<=? AND ${isEnrolledSource}
         AND id NOT IN (${priorityHousingParams}) ORDER BY next_due, id LIMIT 100`, now, ...priorityHousingIds),
+      sql(db, 'SELECT hostname FROM host_pacing WHERE next_due>?', now),
+      sql(db, `SELECT jobs.id, source_id, archive_time FROM jobs
+        LEFT JOIN source_state ON source_state.id=jobs.source_id
+        WHERE finished_run IS NULL AND COALESCE(paused, 0)=0 ORDER BY created_at LIMIT 1`),
     ]);
+    const maxAttempts = settings.results[0].sources_per_tick;
     const housingDue = [...priorityStates.results, ...retryStates.results, ...enrolledStates.results];
     const states = new Map([...fixedStates.results, ...housingDue].map(state => [state.id, state]));
     const coreDue = sources.filter(source => {
@@ -249,14 +279,11 @@ async function tick(db, mode = 'scheduled') {
       return !state?.paused && (state?.next_due ?? 0) <= now;
     }).sort((left, right) => (states.get(left.id)?.next_due ?? 0) - (states.get(right.id)?.next_due ?? 0));
     const due = [...coreDue, ...housingDue.map(state => lookupSource(state.id)).filter(Boolean)];
-    const hosts = new Set((await all(db, 'SELECT hostname FROM host_pacing WHERE next_due>?', now))
-      .map(row => row.hostname));
-    const job = await first(db, `SELECT jobs.id, source_id, archive_time FROM jobs
-      LEFT JOIN source_state ON source_state.id=jobs.source_id
-      WHERE finished_run IS NULL AND COALESCE(paused, 0)=0 ORDER BY created_at LIMIT 1`);
+    const hosts = new Set(pacedHosts.results.map(row => row.hostname));
+    const [job] = queued.results;
     const results = [];
     if (job && lookupSource(job.source_id) && !hosts.has('web.archive.org')) {
-      results.push(await collect(db, lookupSource(job.source_id), {}, 'archive', job, tickRequests));
+      results.push(await collect(env, lookupSource(job.source_id), {}, 'archive', job, tickRequests));
       hosts.add('web.archive.org');
     }
     for (const source of due) {
@@ -264,7 +291,7 @@ async function tick(db, mode = 'scheduled') {
       const host = originHost(new URL(source.url).hostname);
       if (hosts.has(host)) continue;
       const state = states.get(source.id) ?? {};
-      results.push(await collect(db, withCadence(source, state), state, mode, undefined, tickRequests));
+      results.push(await collect(env, withCadence(source, state), state, mode, undefined, tickRequests));
       hosts.add(host);
     }
     if (mode === 'scheduled') {
@@ -300,6 +327,7 @@ async function status(db, url) {
   const {last_tick_at, last_tick_finished, ticks, unique_bytes, enrolled_count,
     origin_requests_per_day, captured_bytes_per_day, sources_per_tick} = metrics.results[0];
   const {last_usable_at, active, paused} = freshness.results[0];
+  const databaseBytes = metrics.meta.size_after;
   const isCollecting = Date.now() - (last_tick_at ?? 0) < 3_600_000 && Date.now() - (last_usable_at ?? 0) < 86_400_000;
   return json({
     sources: page.map(({id, campus, campuses, family, publisher, url, format, minutes, property_ids}) => {
@@ -312,13 +340,14 @@ async function status(db, url) {
     }),
     next_after: joined.length > limit ? page.at(-1).id : null,
     collector: {is_collecting: isCollecting, last_usable_at, last_tick_at, last_tick_finished, ticks, unique_bytes,
-      storage_full: storageLimit - unique_bytes < minimumCaptureBudget, enrolled_count, active_sources: active, paused_sources: paused},
+      storage_full: storageLimit - unique_bytes < minimumCaptureBudget, database_bytes: databaseBytes,
+      database_full: databaseBytes >= databaseLimit, enrolled_count, active_sources: active, paused_sources: paused},
     prices: priceCounts.results[0],
     core_sources: sources.length,
     approved_additional_sources: approvedSources.length,
     daily_usage: usage.results[0] ?? {utc_day: utcDay, origin_requests: 0, captured_bytes: 0},
     queued_backfills: backlog.results[0].queued,
-    limits: {unique_body_bytes: storageLimit, captured_bytes_per_day, origin_requests_per_day, sources_per_tick,
+    limits: {unique_body_bytes: storageLimit, database_bytes: databaseLimit, captured_bytes_per_day, origin_requests_per_day, sources_per_tick,
       origin_requests_per_tick: originAttemptsPerTick},
   }, 200, true);
 }
@@ -412,24 +441,38 @@ async function prices(db, url, csvFor) {
   }, 200, true);
 }
 
-async function download(db, id, publicData) {
-  const row = await first(db, `SELECT content_type, body_hash, encoding, data FROM runs
+async function readPage(env, {hash, encoding, data}) {
+  const inline = new Uint8Array(data);
+  const stored = inline.length ? inline : await pageStore(env, hash).get(hash);
+  if (!stored) return null;
+  const body = new Blob([stored]).stream();
+  return encoding === 'gzip' ? body.pipeThrough(new DecompressionStream('gzip')) : body;
+}
+
+const privateFile = {'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="capture.bin"',
+  'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'};
+
+async function pageByHash(env, hash) {
+  const row = await first(env.RAW, 'SELECT hash, encoding, data FROM bodies WHERE hash=?', hash);
+  const body = row && await readPage(env, row);
+  return body ? new Response(body, {headers: privateFile}) : json({error: 'body_unavailable'}, 404);
+}
+
+async function download(env, id, publicData) {
+  const row = await first(env.RAW, `SELECT content_type, hash, encoding, data FROM runs
     INNER JOIN bodies ON body_hash=hash WHERE runs.id=? AND (download_allowed=1 OR ?=0)`, id, Number(publicData));
-  if (!row?.data) return json({error: 'body_unavailable'}, 404);
+  const body = row && await readPage(env, row);
+  if (!body) return json({error: 'body_unavailable'}, 404);
   const mediaType = row.content_type?.toLowerCase().startsWith('text/csv') ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8';
-  const stored = new Uint8Array(row.data);
-  const body = row.encoding === 'gzip'
-    ? new Blob([stored]).stream().pipeThrough(new DecompressionStream('gzip'))
-    : stored;
   return new Response(body, {headers: {
-    'Content-Type': publicData ? mediaType : 'application/octet-stream',
-    'Content-Disposition': publicData
-      ? `attachment; filename="data.${mediaType.startsWith('text/csv') ? 'csv' : 'json'}"`
-      : 'attachment; filename="capture.bin"',
-    'Cache-Control': publicData ? 'public, max-age=86400, immutable' : 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'X-Content-Sha256': row.body_hash,
-    ...(publicData ? {'Access-Control-Allow-Origin': '*'} : {}),
+    ...privateFile,
+    ...(publicData ? {
+      'Content-Type': mediaType,
+      'Content-Disposition': `attachment; filename="data.${mediaType.startsWith('text/csv') ? 'csv' : 'json'}"`,
+      'Cache-Control': 'public, max-age=86400, immutable',
+      'Access-Control-Allow-Origin': '*',
+    } : {}),
+    'X-Content-Sha256': row.hash,
   }});
 }
 
@@ -466,7 +509,8 @@ async function register(request, db) {
   return json(result, result.busy ? 409 : 200);
 }
 
-async function importCapture(request, db, source, params) {
+async function importCapture(request, env, source, params) {
+  const db = env.RAW;
   const method = params.get('method');
   if (!['browser', 'wayback', 'common_crawl', 'manual_http', 'factual_export'].includes(method)) {
     return json({error: 'invalid_source_method'}, 400);
@@ -524,7 +568,7 @@ async function importCapture(request, db, source, params) {
         return {error: 'invalid_public_factual_export'};
       }
     }
-    return record(db, source, {}, {
+    return record(env, source, {}, {
       requestedUrl: source.url, finalUrl: evidenceUrl, redirects: [], sourceMethod: method, observedAt, archiveTime,
       contentType, httpStatus, outcome: incomplete ? 'partial_import' : 'imported', complete: !incomplete,
       downloadAllowed: isPublic, bytes, bodyHash: await hashBytes(bytes),
@@ -551,21 +595,39 @@ async function setBudgets(db, params) {
   return json(result, result.busy ? 409 : 200);
 }
 
-async function admin(request, db, url) {
+// Moves page copies written before the page store existed out of D1. Each one is read back and checked first.
+async function movePages(env, after) {
+  const rows = await all(env.RAW, `SELECT hash, encoding, data FROM bodies WHERE hash>? AND length(data)>0 ORDER BY hash LIMIT 10`, after);
+  const checked = [];
+  for (const {hash, encoding, data} of rows) {
+    await pageStore(env, hash).put(hash, new Uint8Array(data).buffer);
+    const copy = await readPage(env, {hash, encoding, data: []});
+    if (await hashBytes(new Uint8Array(await new Response(copy).arrayBuffer())) !== hash) return json({error: 'copy_differs', hash}, 500);
+    checked.push(sql(env.RAW, `UPDATE bodies SET data=x'' WHERE hash=?`, hash));
+  }
+  if (checked.length) await env.RAW.batch(checked);
+  return json({moved: checked.length, next_after: rows.at(-1)?.hash ?? null});
+}
+
+async function admin(request, env, url) {
+  const db = env.RAW;
   const params = url.searchParams;
   const sync = url.pathname === '/v1/admin/tick';
   if (request.method === 'GET') {
+    const hash = url.pathname.match(/^\/v1\/admin\/page\/([a-f0-9]{64})$/)?.[1];
+    if (hash) return pageByHash(env, hash);
     const match = url.pathname.match(/^\/v1\/admin\/(capture|run)\/([a-f0-9-]{36})$/);
     if (!match) return json({error: 'unknown_endpoint'}, 404);
-    if (match[1] === 'capture') return download(db, match[2], false);
+    if (match[1] === 'capture') return download(env, match[2], false);
     const row = await first(db, 'SELECT * FROM runs WHERE id=?', match[2]);
     return row ? json({...row, redirects: JSON.parse(row.redirects)}) : json({error: 'unknown_run'}, 404);
   }
   if (request.method !== 'POST') return json({error: 'method_not_allowed'}, 405);
   if (url.pathname === '/v1/admin/budgets') return setBudgets(db, params);
   if (url.pathname === '/v1/admin/register') return register(request, db);
+  if (url.pathname === '/v1/admin/move-pages') return movePages(env, params.get('after') ?? '');
   if (sync) {
-    const result = await tick(db, 'manual');
+    const result = await tick(env, 'manual');
     return json(result, result.busy ? 409 : 200);
   }
 
@@ -574,7 +636,7 @@ async function admin(request, db, url) {
   const source = lookupSource(params.get('source'));
   if (!source || !await isEnrolled(db, source.id)) return json({error: 'unknown_source'}, 404);
 
-  if (action === 'import') return importCapture(request, db, source, params);
+  if (action === 'import') return importCapture(request, env, source, params);
 
   const minutes = Number(params.get('minutes'));
   if (action === 'interval' && (!Number.isInteger(minutes) || minutes < minInterval || minutes > maxInterval)) {
@@ -586,7 +648,7 @@ async function admin(request, db, url) {
   }
   const result = await withLease(db, async now => {
     const state = await first(db, `SELECT ${stateColumns} FROM source_state WHERE id=?`, source.id) ?? {};
-    if (action === 'run-now') return collect(db, withCadence(source, state), state, 'manual');
+    if (action === 'run-now') return collect(env, withCadence(source, state), state, 'manual');
     if (action === 'backfill') {
       const id = crypto.randomUUID();
       const job = await first(db, `INSERT INTO jobs(id, source_id, archive_time, created_at) VALUES (?, ?, ?, ?)
@@ -610,7 +672,7 @@ export default {
     try {
       if (url.pathname.startsWith('/v1/admin/')) {
         if (!await authorized(request, env.COLLECTOR_ADMIN_TOKEN)) return json({error: 'unauthorized'}, 401);
-        return await admin(request, env.RAW, url);
+        return await admin(request, env, url);
       }
       if (request.method !== 'GET') return json({error: 'method_not_allowed'}, 405);
       if (url.pathname === '/' || url.pathname === '/v1/status') return await status(env.RAW, url);
@@ -619,7 +681,7 @@ export default {
       if (url.pathname === '/v1/prices') return await prices(env.RAW, url);
       if (url.pathname === '/v1/prices.csv') return await prices(env.RAW, url, request);
       if (url.pathname.startsWith('/v1/data/') && dataId.test(url.pathname.slice(9))) {
-        return await download(env.RAW, url.pathname.slice(9), true);
+        return await download(env, url.pathname.slice(9), true);
       }
       return json({error: 'unknown_endpoint'}, 404);
     } catch (error) {
@@ -628,7 +690,7 @@ export default {
     }
   },
   async scheduled(controller, env) {
-    const result = await tick(env.RAW);
+    const result = await tick(env);
     console.log(JSON.stringify({event: 'collector_tick', cron: controller.cron,
       scheduled_at: controller.scheduledTime, ...result}));
   },

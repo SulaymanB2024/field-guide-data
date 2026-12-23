@@ -1,5 +1,7 @@
 import {spawnSync} from 'node:child_process';
-import {readFile} from 'node:fs/promises';
+import {readFile, writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {text} from 'node:stream/consumers';
 import {setTimeout as delay} from 'node:timers/promises';
 import registry from './approved-housing-sources.json' with {type: 'json'};
 
@@ -73,6 +75,27 @@ if (action === 'register') {
 } else if (['pause', 'resume', 'interval', 'run-now', 'backfill', 'tick'].includes(action)) {
   const params = {source, minutes: action === 'interval' ? value : undefined, timestamp: action === 'backfill' ? value : undefined};
   console.log(JSON.stringify(await change(action, params)));
+} else if (action === 'page-copies') {
+  // Reads page hashes from standard input and saves each stored page as <folder>/<hash>.
+  const hashes = (await text(process.stdin)).split(/\s+/).filter(Boolean);
+  const total = hashes.length;
+  await Promise.all(Array.from({length: 6}, async () => {
+    for (let hash = hashes.pop(); hash; hash = hashes.pop()) {
+      const response = await fetch(new URL('/v1/admin/page/' + hash, origin), {
+        headers: {Authorization: 'Bearer ' + token}, redirect: 'error', signal: AbortSignal.timeout(60_000)});
+      if (!response.ok) throw new Error('HTTP ' + response.status + ' for page ' + hash);
+      await writeFile(join(source, hash), new Uint8Array(await response.arrayBuffer()));
+    }
+  }));
+  console.log(JSON.stringify({saved: total}));
+} else if (action === 'move-pages') {
+  let after = source ?? '';
+  for (let moved = 0; after != null;) {
+    const result = await change('move-pages', {after});
+    moved += result.moved;
+    after = result.next_after;
+    console.log(JSON.stringify({moved, after}));
+  }
 } else {
   throw new Error('Unknown action.');
 }

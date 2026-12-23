@@ -3,7 +3,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import by_hand, plan_rents, pull
+import by_hand, plan_rents
 
 JONAH = '<script id="jd-fp-data-script-app">' + json.dumps({'floorplans': [
     {'title': 'A1', 'bedrooms': '1', 'bathrooms': '1', 'square_feet': 600, 'availability_count': 2,
@@ -75,12 +75,6 @@ class Merge(unittest.TestCase):
 
     def test_a_row_from_another_site_is_kept(self):
         self.assertEqual([r['amount'] for r in self.merge([self.row('2026-11-01', 'https://elm.example/')])], [1700, 1850])
-
-
-class Batches(unittest.TestCase):
-    def test_batches_stay_under_the_size_and_count_limits(self):
-        self.assertEqual(list(pull.batches({'a': 6, 'b': 6, 'c': 1}, most=10)), [['a'], ['b', 'c']])
-        self.assertEqual(list(pull.batches({'a': 1, 'b': 1, 'c': 1}, count=2)), [['a', 'b'], ['c']])
 
 
 if __name__ == '__main__': unittest.main()

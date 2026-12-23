@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import test from 'node:test';
+import {gzipSync} from 'node:zlib';
 import approved from './approved-housing-sources.json' with {type: 'json'};
 import app from './worker.mjs';
 import {accFloorplanFormat, capture, nextDue} from './capture.mjs';
@@ -15,28 +17,32 @@ const root = 'https://collector.test';
 function database() {
   const db = new DatabaseSync(':memory:');
   db.exec(scheme);
+  const usage = {calls: 0, size: 0};
   return {
     db,
+    usage,
     binding: {
       prepare(query) {
         return {bind(...parameters) {
           const statement = db.prepare(query);
           parameters = parameters.map(value => value instanceof ArrayBuffer ? new Uint8Array(value) : value);
           return {
-            async first() { return statement.get(...parameters) ?? null; },
-            async all() { return {results: statement.all(...parameters)}; },
-            async run() { return {meta: statement.run(...parameters)}; },
+            rows: () => statement.all(...parameters),
+            async first() { usage.calls++; return statement.get(...parameters) ?? null; },
+            async all() { usage.calls++; return {results: this.rows(), meta: {size_after: usage.size}}; },
+            async run() { usage.calls++; return {meta: statement.run(...parameters)}; },
           };
         }};
       },
       async batch(statements) {
+        usage.calls++;
         db.exec('BEGIN');
         try {
           const results = [];
           for (const statement of statements) {
-            const result = await statement.all();
+            const result = {results: statement.rows()};
             const changes = db.prepare('SELECT changes() AS changes').get().changes;
-            result.meta = {changes: changes + result.results.filter(row => typeof row.id === 'string' && row.id.startsWith('housing-')).length};
+            result.meta = {size_after: usage.size, changes: changes + result.results.filter(row => typeof row.id === 'string' && row.id.startsWith('housing-')).length};
             results.push(result);
           }
           db.exec('COMMIT');
@@ -50,16 +56,31 @@ function database() {
   };
 }
 
+function pageStores() {
+  const stores = new Map();
+  return {
+    stores,
+    getByName(name) {
+      if (!stores.has(name)) stores.set(name, new Map());
+      const pages = stores.get(name);
+      return {
+        async put(hash, data) { pages.set(hash, data.slice(0)); },
+        async get(hash) { return pages.get(hash) ?? null; },
+      };
+    },
+  };
+}
+
 function fixture() {
-  const {db, binding} = database();
-  const env = {RAW: binding, COLLECTOR_ADMIN_TOKEN: token};
+  const {db, binding, usage} = database();
+  const env = {RAW: binding, PAGES: pageStores(), COLLECTOR_ADMIN_TOKEN: token};
   async function request(path, {method = 'GET', authenticated = false, body, headers} = {}) {
     const options = new Headers(headers);
     if (authenticated) options.set('Authorization', 'Bearer ' + token);
     return app.fetch(new Request(root + path, {method, headers: options, body}), env);
   }
   const post = (path, options = {}) => request('/v1/admin/' + path, {method: 'POST', authenticated: true, ...options});
-  return {db, env, request, post};
+  return {db, env, usage, request, post};
 }
 
 test('redirect policy rejects unapproved origin before admission or network', async () => {
@@ -110,6 +131,9 @@ test('archive redirects can change archive timestamp but cannot change the embed
 test('auth, pause, run-now, host pacing, ETag and latest successful body', async t => {
   const {db, env, request, post} = fixture();
   let attempts = 0;
+  // Runs are listed by start time, so no two may share a millisecond.
+  let clock = Date.now();
+  t.mock.method(Date, 'now', () => ++clock);
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     attempts += 1;
     assert.equal(url, 'https://libcal.lib.utexas.edu/widget/hours/grid?iid=3085&format=json&weeks=20&systemTime=0');
@@ -193,7 +217,11 @@ test('private browser snapshot preserves bytes and source timestamp, public fact
   assert.equal((await request('/v1/data/' + id)).status, 404);
   const raw = await request('/v1/admin/capture/' + id, {authenticated: true});
   assert.equal(await raw.text(), html);
-  assert.equal(db.prepare('SELECT encoding FROM bodies').get().encoding, 'gzip');
+  const {hash, encoding, bytes} = db.prepare('SELECT hash, encoding, length(data) AS bytes FROM bodies').get();
+  assert.deepEqual([encoding, bytes], ['gzip', 0], 'the page itself is outside D1');
+  assert.equal((await request('/v1/admin/page/' + hash)).status, 401);
+  assert.equal(await (await request('/v1/admin/page/' + hash, {authenticated: true})).text(), html);
+  assert.equal((await request('/v1/admin/page/' + 'a'.repeat(64), {authenticated: true})).status, 404);
   const audit = await (await request('/v1/admin/run/' + id, {authenticated: true})).json();
   assert.equal(audit.observed_at, Date.parse(time));
   assert.equal(audit.complete, 0);
@@ -333,6 +361,31 @@ test('six due sources are checked in one scheduled tick, one initial request per
   assert.ok(status.collector.last_tick_finished >= status.collector.last_tick_at);
 });
 
+test('the busiest tick stays inside the free plan: 50 D1 calls and 50 outside requests', async t => {
+  const {env, usage, request} = fixture();
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests++;
+    return url.includes('moved=1') ? new Response('<html>housing</html>')
+      : new Response(null, {status: 302, headers: {Location: '?moved=1'}});
+  });
+  await app.scheduled({cron: '*/5 * * * *', scheduledTime: Date.now()}, env);
+  assert.equal(requests, 12);
+  assert.equal(usage.calls, 40);
+  assert.equal((await (await request('/v1/status')).json()).daily_usage.origin_requests, 12);
+});
+
+test('checks stop before D1 reaches the free plan limit', async t => {
+  const {db, env, usage, request} = fixture();
+  usage.size = 450_000_000;
+  const contact = t.mock.method(globalThis, 'fetch', async () => new Response('<html>housing</html>'));
+  await app.scheduled({cron: '*/5 * * * *', scheduledTime: Date.now()}, env);
+  assert.equal(contact.mock.callCount(), 0);
+  assert.equal(db.prepare('SELECT COUNT(*) AS count FROM runs').get().count, 0);
+  const {collector, limits} = await (await request('/v1/status')).json();
+  assert.deepEqual([collector.database_full, collector.database_bytes, limits.database_bytes], [true, 450_000_000, 450_000_000]);
+});
+
 test('native housing lists precede the older bulk backlog and scheduled bodies stay private', async t => {
   const {db, env, request, post} = fixture();
   const [older, ...backlog] = approved.filter(source => !source.format).slice(0, 101);
@@ -470,7 +523,7 @@ test('a page is stored again only when its amounts change, and every check still
 
 test('a full body store never stops collection or price history', async t => {
   const setup = fixture();
-  setup.db.exec('UPDATE collector_state SET unique_bytes=2000000000');
+  setup.db.exec('UPDATE collector_state SET unique_bytes=3500000000');
   const {runs, sets} = await observe(t, setup, [page(pricedPage('1,000')), page(pricedPage('1,050'))]);
   assert.deepEqual(runs.map(run => [run.outcome, run.body_hash]), [['captured', null], ['captured', null]]);
   assert.deepEqual(sets.map(set => JSON.parse(set.rents)[0].min), [1000, 1050]);
@@ -478,6 +531,54 @@ test('a full body store never stops collection or price history', async t => {
   const {collector} = await (await setup.request('/v1/status')).json();
   assert.equal(collector.storage_full, true);
   assert.ok(collector.last_usable_at > 0);
+});
+
+test('a page store that fails costs the copy of a page, not its prices', async t => {
+  const setup = fixture();
+  const working = setup.env.PAGES;
+  setup.env.PAGES = {getByName: () => ({put: async () => { throw new Error('unavailable'); }})};
+  t.mock.method(console, 'error', () => {});
+  const failed = await observe(t, setup, [page(pricedPage('1,000'))]);
+  assert.deepEqual([failed.runs[0].outcome, failed.runs[0].body_hash], ['captured', null]);
+  assert.equal(JSON.parse(failed.sets[0].rents)[0].min, 1000);
+  const upload = () => setup.post('import?source=ut-bent-tree-unit-1&observed_at=2024-02-09T17:29:12Z&method=browser', {body: 'page'});
+  assert.equal((await upload()).status, 429);
+  assert.equal(setup.db.prepare('SELECT COUNT(*) AS count FROM bodies').get().count, 0);
+
+  setup.env.PAGES = working;
+  assert.equal((await upload()).status, 201);
+  const retried = await observe(t, setup, [page(pricedPage('1,000'))]);
+  assert.ok(retried.runs.at(-1).body_hash, 'the next check keeps the page');
+  assert.equal(retried.sets.length, 1);
+});
+
+test('older page copies move out of D1 only after the copy reads back intact', async () => {
+  const {db, env, request, post} = fixture();
+  const pages = Array.from({length: 12}, (unused, index) => `<p>Page ${index}</p>`.repeat(index + 1));
+  const hashes = pages.map(text => createHash('sha256').update(text).digest('hex'));
+  const add = db.prepare('INSERT INTO bodies(hash, data, byte_count, storage_bytes, encoding) VALUES (?, ?, ?, ?, ?)');
+  pages.forEach((text, index) => {
+    const data = index % 2 ? gzipSync(text) : Buffer.from(text);
+    add.run(hashes[index], data, text.length, data.length, index % 2 ? 'gzip' : 'identity');
+  });
+  const {unique_bytes: before} = db.prepare('SELECT unique_bytes FROM collector_state').get();
+  const inDatabase = () => db.prepare('SELECT COUNT(*) AS count FROM bodies WHERE length(data)>0').get().count;
+
+  const first = await (await post('move-pages')).json();
+  assert.deepEqual(first, {moved: 10, next_after: hashes.toSorted()[9]});
+  assert.equal(inDatabase(), 2);
+  const working = env.PAGES;
+  env.PAGES = {getByName: () => ({put: async () => {}, get: async () => gzipSync('damaged')})};
+  assert.equal((await post('move-pages?after=' + first.next_after)).status, 500);
+  assert.equal(inDatabase(), 2, 'a copy that differs leaves the original in place');
+  env.PAGES = working;
+  assert.equal((await (await post('move-pages?after=' + first.next_after)).json()).moved, 2);
+  assert.deepEqual(await (await post('move-pages')).json(), {moved: 0, next_after: null});
+  for (const [index, hash] of hashes.entries()) {
+    assert.equal(await (await request('/v1/admin/page/' + hash, {authenticated: true})).text(), pages[index]);
+  }
+  assert.equal(db.prepare('SELECT unique_bytes FROM collector_state').get().unique_bytes, before);
+  assert.ok(env.PAGES.stores.size > 1);
 });
 
 test('a page cut short by the daily budget does not register as a price change', async t => {

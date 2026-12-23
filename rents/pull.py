@@ -4,10 +4,10 @@
 
 WORK is an empty folder outside this repository. It receives sets.json, bodies/<hash> and read.json.
 Needs a wrangler login that can read the collector's database; set WRANGLER to its path if it is not on PATH.
+The pages come through worker/operator.mjs, which needs Node and the collector's admin token.
 The stored pages are other people's websites: treat them as untrusted data and do not publish them.
 """
-import collections, gzip, json, os, subprocess, sys
-from concurrent.futures import ThreadPoolExecutor
+import collections, json, os, subprocess, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,7 +16,8 @@ import plan_rents
 from stored import central_day, registry
 
 WORKER = HERE.parent / 'worker'
-CURRENT = ("SELECT p.source_id, p.last_seen, p.last_hash, p.rents, b.storage_bytes FROM price_sets p "
+COLLECTOR = 'https://field-guide-raw-data.sulayman-bowles.workers.dev'
+CURRENT = ("SELECT p.source_id, p.last_seen, p.last_hash, p.rents FROM price_sets p "
            "JOIN bodies b ON b.hash = p.last_hash WHERE p.superseded_at IS NULL AND p.rent_count > 0")
 
 def query(sql):
@@ -25,26 +26,17 @@ def query(sql):
     if done.returncode: raise SystemExit(f'wrangler stopped with {done.returncode}: {(done.stderr or done.stdout)[-400:]}')
     return json.loads(done.stdout)[0]['results']
 
-def batches(rows, most=1_500_000, count=40):
-    batch, size = [], 0
-    for hash_, stored in rows.items():
-        if batch and (size + stored > most or len(batch) >= count):
-            yield batch
-            batch, size = [], 0
-        batch.append(hash_); size += stored
-    if batch: yield batch
+def download(hashes, folder):
+    done = subprocess.run(['node', 'operator.mjs', COLLECTOR, 'page-copies', str(folder)], cwd=WORKER,
+                          input='\n'.join(hashes), capture_output=True, text=True)
+    if done.returncode: raise SystemExit(f'page download stopped with {done.returncode}: {done.stderr[-400:]}')
 
 def main(work):
     bodies = work / 'bodies'; bodies.mkdir(parents=True, exist_ok=True)
     sets = query(CURRENT)
     (work / 'sets.json').write_text(json.dumps(sets))
-    need = {s['last_hash']: s['storage_bytes'] for s in sets if not (bodies / s['last_hash']).exists()}
-    def fetch(batch):
-        names = ','.join(f"'{h}'" for h in batch)
-        for row in query(f'SELECT hash, encoding, hex(data) AS data FROM bodies WHERE hash IN ({names})'):
-            data = bytes.fromhex(row['data'])
-            (bodies / row['hash']).write_bytes(gzip.decompress(data) if row['encoding'] == 'gzip' else data)
-    with ThreadPoolExecutor(3) as pool: list(pool.map(fetch, batches(need)))
+    need = {s['last_hash'] for s in sets if not (bodies / s['last_hash']).exists()}
+    if need: download(need, bodies)
 
     sources, out, count = registry(), [], collections.Counter()
     for s in sets:

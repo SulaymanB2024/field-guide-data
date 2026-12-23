@@ -1,7 +1,7 @@
 {
   "name": "field-guide-raw-data",
   "account_id": "07f3f4f04038ce2d02f4910d708ad1bd",
-  "main": "worker.mjs",
+  "main": "index.mjs",
   "compatibility_date": "2026-11-29",
   "workers_dev": true,
   "preview_urls": false,
@@ -12,6 +12,16 @@
     "traces": {"enabled": true, "head_sampling_rate": 0.01}
   },
   "triggers": {"crons": ["*/5 * * * *"]},
+  "durable_objects": {
+    "bindings": [
+      {"name": "COLLECTOR", "class_name": "Collector"},
+      {"name": "PAGES", "class_name": "PageStore"}
+    ]
+  },
+  "exports": {
+    "Collector": {"type": "durable-object", "storage": "sqlite"},
+    "PageStore": {"type": "durable-object", "storage": "sqlite"}
+  },
   "d1_databases": [
     {
       "binding": "RAW",

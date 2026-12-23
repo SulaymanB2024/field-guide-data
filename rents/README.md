@@ -3,7 +3,7 @@
 The collector stores each page whose prices changed. These scripts read those pages, tie each rent to its floor plan, and put the result into a guide's `data/advertised-rents.json` and `data/media.json`.
 
 ```bash
-python3 rents/pull.py WORK                              # current pages from the collector; needs a wrangler login
+python3 rents/pull.py WORK                              # current pages from the collector; needs a wrangler login and the collector's admin token
 python3 -I rents/by_hand.py WORK                        # re-checks the rents a person read
 python3 -I rents/merge.py WORK GUIDE GUIDE_REPO         # shows what would change; add --write to save it
 python3 rents/test_rents.py

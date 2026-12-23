@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 CREATE INDEX IF NOT EXISTS queued_jobs ON jobs(created_at) WHERE finished_run IS NULL;
 
+-- data is empty: the page itself is in a PageStore object (index.mjs), under the same hash.
 CREATE TABLE IF NOT EXISTS bodies (
   hash TEXT PRIMARY KEY,
   data BLOB NOT NULL,
