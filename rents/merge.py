@@ -26,7 +26,7 @@ PER_PERSON = {'orlando:vale-east', 'westlafayette:chauncey-square', 'sanmarcos:u
 PER_BEDROOM = {'sanmarcos:cheatham-street-flats'}
 INSTALLMENT = {'sanmarcos:union-san-marcos'}
 KEEP_UNREAD = {  # the page read lists only some plans, so plans it does not mention keep their earlier row
-    'collegestation:flats-on-12', 'collegestation:the-lofts', 'collegestation:rev'}
+    'collegestation:flats-on-12', 'collegestation:the-lofts', 'collegestation:rev', 'lubbock:the-collective-at-lubbock'}
 OTHER_SITE_OUT = {  # older rows from another site for a plan the operator now prices itself
     'collegestation:207-lynn-townhomes': r'.', 'collegestation:charleston': r'.', 'collegestation:crossing-place': r'.',
     'collegestation:pershing-pointe-villas': r'.', 'collegestation:tabor-road-apartments': r'^4 Bed',
